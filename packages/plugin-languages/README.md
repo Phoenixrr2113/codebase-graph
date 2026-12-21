@@ -1,6 +1,6 @@
 # @codegraph/plugin-languages
 
-Registry of 37 language configurations (3 required entries and 34 optional entries) for CodeGraph, using the `@codegraph/plugin-generic` factory. Required grammars load directly. Optional grammars are attempted lazily and unavailable packages are reported in the skipped list.
+Registry of 37 language configurations (3 required entries and 34 optional entries) for Red Pushpin, using the `@codegraph/plugin-generic` factory. Required grammars load directly. Optional grammars are attempted lazily and unavailable packages are reported in the skipped list.
 
 ## API
 

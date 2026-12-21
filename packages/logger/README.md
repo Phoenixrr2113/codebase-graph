@@ -1,8 +1,8 @@
 # @codegraph/logger
 
-Structured logging and function tracing for CodeGraph. Zero external dependencies.
+Structured logging and function tracing for Red Pushpin. Zero external dependencies.
 
-This is a private workspace package consumed by the CodeGraph services.
+This is a private workspace package consumed by the Red Pushpin services.
 
 ## Usage
 

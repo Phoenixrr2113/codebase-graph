@@ -33,7 +33,7 @@ arrives through `@huggingface/transformers`, which declares `sharp ^0.34.x` in e
 published release from 3.8.1 through 4.2.0, so no upstream version of that package resolves
 to a patched `sharp`.
 
-CodeGraph uses `@huggingface/transformers` only for text embeddings and never calls its
+Red Pushpin uses `@huggingface/transformers` only for text embeddings and never calls its
 image processing path, so the affected code is installed but not exercised. This repository
 pins a patched `sharp` for its own workspace through `pnpm.overrides`, but package manager
 overrides are not inherited by consumers, which is why the advisory still appears in a

@@ -25,12 +25,12 @@ export function AnalysisSection() {
               The analyze tool does not collapse uncertainty into a score. Responses include display-ready caveats and truncation metadata. Git-backed results also include <code>historyCoverage</code>.
             </p>
 
-            <div className="mt-6 rounded-xl border border-amber-400/30 bg-amber-400/10 p-4 text-sm leading-6 text-amber-100">
+            <div className="mt-6 rounded-xl border border-amber-400/30 bg-amber-400/10 p-4 text-sm leading-6 text-foreground">
               <div className="flex items-center gap-2 font-medium">
                 <AlertTriangle className="size-4" aria-hidden="true" />
                 Evidence boundaries stay visible
               </div>
-              <p className="mt-2 text-amber-100/80">Static results do not prove runtime behavior. Ownership, hotspots, and coupling cover indexed history only.</p>
+              <p className="mt-2 text-muted-foreground">Static results do not prove runtime behavior. Ownership, hotspots, and coupling cover indexed history only.</p>
             </div>
 
             <div className="mt-4 rounded-xl border border-border bg-background/70 p-4">

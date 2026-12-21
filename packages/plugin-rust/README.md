@@ -1,6 +1,6 @@
 # @codegraph/plugin-rust
 
-Rust language plugin for CodeGraph. Extracts code entities from Rust source files using tree-sitter-rust.
+Rust language plugin for Red Pushpin. Extracts code entities from Rust source files using tree-sitter-rust.
 
 ## Supported Extensions
 
@@ -8,7 +8,7 @@ Rust language plugin for CodeGraph. Extracts code entities from Rust source file
 
 ## Entity Mapping
 
-| Rust Concept | CodeGraph Entity |
+| Rust Concept | Red Pushpin Entity |
 |---|---|
 | `struct` | ClassEntity |
 | `trait` | InterfaceEntity |

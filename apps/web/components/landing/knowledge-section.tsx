@@ -30,7 +30,7 @@ export function KnowledgeSection() {
             <p className="text-xs font-semibold uppercase tracking-[0.2em] text-accent">Search and knowledge</p>
             <h2 id="knowledge-title" className="mt-3 text-balance text-3xl font-semibold tracking-tight sm:text-5xl">Semantic by default, local without a key.</h2>
             <p className="mt-5 text-sm leading-7 text-muted-foreground sm:text-base">
-              With no cloud embedding key configured, CodeGraph uses <code>nomic-ai/nomic-embed-text-v1.5</code> locally at 768-dimensional output. The model downloads on first use and stays cached for later runs.
+              With no cloud embedding key configured, Red Pushpin uses <code>nomic-ai/nomic-embed-text-v1.5</code> locally at 768-dimensional output. The model downloads on first use and stays cached for later runs.
             </p>
           </div>
 

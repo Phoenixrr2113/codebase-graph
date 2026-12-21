@@ -1,6 +1,6 @@
 # @codegraph/core
 
-Private workspace facade for CodeGraph indexing, search, project setup, source access, and git synchronization. The MCP server and REST API consume this package; it is not a separately published distribution.
+Private workspace facade for Red Pushpin indexing, search, project setup, source access, and git synchronization. The MCP server and REST API consume this package; it is not a separately published distribution.
 
 ## Responsibilities
 

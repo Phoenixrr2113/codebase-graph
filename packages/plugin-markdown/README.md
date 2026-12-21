@@ -1,6 +1,6 @@
 # @codegraph/plugin-markdown
 
-Markdown document plugin for CodeGraph. Parses `.md`, `.mdc`, and `.mdx` files into graph entities using a unified/remark pipeline.
+Markdown document plugin for Red Pushpin. Parses `.md`, `.mdc`, and `.mdx` files into graph entities using a unified/remark pipeline.
 
 ## Philosophy
 

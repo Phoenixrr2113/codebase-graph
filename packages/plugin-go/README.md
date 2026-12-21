@@ -1,6 +1,6 @@
 # @codegraph/plugin-go
 
-Go language plugin for CodeGraph. Extracts code entities from Go source files using tree-sitter-go.
+Go language plugin for Red Pushpin. Extracts code entities from Go source files using tree-sitter-go.
 
 ## Supported Extensions
 
@@ -8,9 +8,9 @@ Go language plugin for CodeGraph. Extracts code entities from Go source files us
 
 ## Entity Mapping
 
-Go concepts are mapped to the unified CodeGraph schema:
+Go concepts are mapped to the unified Red Pushpin schema:
 
-| Go Concept | CodeGraph Entity |
+| Go Concept | Red Pushpin Entity |
 |---|---|
 | `struct` | ClassEntity |
 | `interface` | InterfaceEntity |

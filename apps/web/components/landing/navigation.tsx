@@ -1,8 +1,10 @@
 "use client"
 
 import { useEffect, useState } from "react"
+import Image from "next/image"
+import { useTheme } from "next-themes"
 import { AnimatePresence, motion } from "framer-motion"
-import { Github, GitGraph, Menu, X } from "lucide-react"
+import { Github, Menu, Moon, Sun, X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { cn } from "@/lib/utils"
 
@@ -15,6 +17,7 @@ const navLinks = [
 ]
 
 export function Navigation() {
+  const { resolvedTheme, setTheme } = useTheme()
   const [isScrolled, setIsScrolled] = useState(false)
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false)
   const [activeSection, setActiveSection] = useState("product")
@@ -42,14 +45,12 @@ export function Navigation() {
       isScrolled && "border-border bg-background/90 backdrop-blur-xl",
     )}>
       <div className="mx-auto flex max-w-6xl items-center justify-between px-4 py-3 sm:px-6">
-        <a href="#product" className="flex items-center gap-2.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent" aria-label="CodeGraph home">
-          <span className="flex size-8 items-center justify-center rounded-lg border border-accent/20 bg-accent/10">
-            <GitGraph className="size-4 text-accent" aria-hidden="true" />
-          </span>
-          <span className="font-semibold">CodeGraph</span>
+        <a href="#product" className="flex items-center gap-2.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent" aria-label="Red Pushpin home">
+          <Image src="/icon.svg" alt="" width={38} height={38} className="rounded-sm" />
+          <span className="text-lg font-black tracking-tight">Red Pushpin</span>
         </a>
 
-        <nav className="hidden items-center gap-1 rounded-full border border-border bg-card/70 p-1 md:flex" aria-label="Main navigation">
+        <nav className="hidden items-center gap-1 rounded-full border border-border bg-card/70 p-1 lg:flex" aria-label="Main navigation">
           {navLinks.map((link) => {
             const isActive = activeSection === link.href.slice(1)
             return (
@@ -68,7 +69,17 @@ export function Navigation() {
           })}
         </nav>
 
-        <Button variant="outline" size="sm" className="hidden md:inline-flex" asChild>
+        <button
+          type="button"
+          aria-label="Toggle light and dark theme"
+          onClick={() => setTheme(resolvedTheme === "dark" ? "light" : "dark")}
+          className="ml-auto grid size-11 place-items-center rounded-full hover:bg-muted lg:ml-0"
+        >
+          <Sun aria-hidden="true" className="hidden size-5 dark:block" />
+          <Moon aria-hidden="true" className="size-5 dark:hidden" />
+        </button>
+
+        <Button variant="outline" size="sm" className="hidden lg:inline-flex" asChild>
           <a href="https://github.com/Phoenixrr2113/codebase-graph" target="_blank" rel="noopener noreferrer">
             <Github className="mr-2 size-4" aria-hidden="true" />
             GitHub
@@ -77,7 +88,7 @@ export function Navigation() {
 
         <button
           type="button"
-          className="rounded-md p-2 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent md:hidden"
+          className="rounded-md p-2 text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent lg:hidden"
           onClick={() => setIsMobileMenuOpen((open) => !open)}
           aria-expanded={isMobileMenuOpen}
           aria-controls="mobile-navigation"
@@ -94,7 +105,7 @@ export function Navigation() {
             initial={{ opacity: 0, height: 0 }}
             animate={{ opacity: 1, height: "auto" }}
             exit={{ opacity: 0, height: 0 }}
-            className="overflow-hidden border-t border-border bg-background/95 px-4 py-3 backdrop-blur-xl md:hidden"
+            className="overflow-hidden border-t border-border bg-background/95 px-4 py-3 backdrop-blur-xl lg:hidden"
             aria-label="Mobile navigation"
           >
             <div className="mx-auto grid max-w-6xl gap-1">

@@ -1,6 +1,6 @@
-# CodeGraph Claude Code hooks
+# Red Pushpin Claude Code hooks
 
-Two sample hooks that keep the CodeGraph index up-to-date as you code with
+Two sample hooks that keep the Red Pushpin index up-to-date as you code with
 Claude Code.
 
 ## post-tool-use.sh

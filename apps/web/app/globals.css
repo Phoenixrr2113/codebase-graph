@@ -3,12 +3,11 @@
 
 @custom-variant dark (&:is(.dark *));
 
-/* Dark-first developer tool theme - inspired by Linear, Vercel, Raycast */
+/* Red Pushpin: carmine thread, petrol ink and white paper. */
 :root {
-  /* Light mode fallback */
-  --background: oklch(0.985 0 0);
-  --foreground: oklch(0.145 0 0);
-  --card: oklch(0.97 0 0);
+  --background: #ffffff;
+  --foreground: #142d38;
+  --card: #f3f8f9;
   --card-foreground: oklch(0.145 0 0);
   --popover: oklch(0.985 0 0);
   --popover-foreground: oklch(0.145 0 0);
@@ -16,15 +15,15 @@
   --primary-foreground: oklch(0.985 0 0);
   --secondary: oklch(0.93 0 0);
   --secondary-foreground: oklch(0.205 0 0);
-  --muted: oklch(0.94 0 0);
-  --muted-foreground: oklch(0.45 0 0);
-  --accent: oklch(0.55 0.15 145);
-  --accent-foreground: oklch(0.985 0 0);
+  --muted: #e4eff0;
+  --muted-foreground: #405a63;
+  --accent: #cb1736;
+  --accent-foreground: #ffffff;
   --destructive: oklch(0.55 0.22 27);
   --destructive-foreground: oklch(0.985 0 0);
-  --border: oklch(0.88 0 0);
+  --border: #c8d7d9;
   --input: oklch(0.88 0 0);
-  --ring: oklch(0.55 0.15 145);
+  --ring: #cb1736;
   --radius: 0.5rem;
   
   /* Code syntax colors */
@@ -35,11 +34,11 @@
   --syntax-variable: oklch(0.75 0.1 60);
 }
 
-/* Dark mode - default for this developer tool */
+
 .dark {
-  --background: oklch(0.09 0 0);
-  --foreground: oklch(0.93 0 0);
-  --card: oklch(0.12 0 0);
+  --background: #102d38;
+  --foreground: #f6ffff;
+  --card: #173c49;
   --card-foreground: oklch(0.93 0 0);
   --popover: oklch(0.12 0 0);
   --popover-foreground: oklch(0.93 0 0);
@@ -47,15 +46,15 @@
   --primary-foreground: oklch(0.09 0 0);
   --secondary: oklch(0.18 0 0);
   --secondary-foreground: oklch(0.93 0 0);
-  --muted: oklch(0.16 0 0);
-  --muted-foreground: oklch(0.55 0 0);
-  --accent: oklch(0.65 0.18 145);
-  --accent-foreground: oklch(0.09 0 0);
+  --muted: #224958;
+  --muted-foreground: #bbd5db;
+  --accent: #ff8187;
+  --accent-foreground: #102430;
   --destructive: oklch(0.55 0.22 27);
   --destructive-foreground: oklch(0.93 0 0);
-  --border: oklch(0.22 0 0);
+  --border: #466574;
   --input: oklch(0.18 0 0);
-  --ring: oklch(0.65 0.18 145);
+  --ring: #ff8187;
   
   /* Code syntax colors - dark mode */
   --syntax-keyword: oklch(0.75 0.18 310);
@@ -101,7 +100,14 @@
     @apply bg-background text-foreground;
   }
   html {
-    scroll-behavior: smooth;
+    scroll-padding-top: 5rem;
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    html { scroll-behavior: smooth; }
+  }
+  :focus-visible {
+    outline: 3px solid var(--ring);
+    outline-offset: 4px;
   }
 }
 
@@ -338,6 +344,6 @@
 
 /* Selection color */
 ::selection {
-  background-color: hsl(var(--accent) / 0.3);
+  background-color: color-mix(in srgb, var(--accent) 30%, transparent);
   color: inherit;
 }

@@ -1,6 +1,6 @@
 # @codegraph/types
 
-Private, runtime-free TypeScript contracts shared across the CodeGraph workspace.
+Private, runtime-free TypeScript contracts shared across the Red Pushpin workspace.
 
 ## Contract modules
 
