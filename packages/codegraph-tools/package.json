@@ -20,6 +20,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.19.19",
+    "ai": "^6.0.352",
     "typescript": "^5.9.3",
     "vitest": "^3.2.4"
   },

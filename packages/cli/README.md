@@ -1,6 +1,6 @@
 # @codegraph/cli
 
-Internal command-line interface for working from a CodeGraph source checkout. This workspace package is not published by the repository release workflow.
+Internal command-line interface for working from a Red Pushpin source checkout. This workspace package is not published by the repository release workflow.
 
 ## Build and inspect
 

@@ -1,4 +1,4 @@
-import { generateText, NoObjectGeneratedError, NoOutputGeneratedError, tool, type LanguageModel } from 'ai';
+import { generateText, NoObjectGeneratedError, NoOutputGeneratedError, ToolChoiceViolationError, tool, type LanguageModel } from 'ai';
 import { createLogger } from '@codegraph/logger';
 import type {
   Sample,
@@ -27,7 +27,9 @@ import {
 
 /** Check if an error is a structured output generation failure */
 function isNoOutputError(error: unknown): boolean {
-  return NoOutputGeneratedError.isInstance(error) || NoObjectGeneratedError.isInstance(error);
+  return NoOutputGeneratedError.isInstance(error)
+    || NoObjectGeneratedError.isInstance(error)
+    || ToolChoiceViolationError.isInstance(error);
 }
 
 const logger = createLogger({ namespace: 'nlp:extractor' });

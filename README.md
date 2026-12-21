@@ -1,4 +1,6 @@
-# CodeGraph
+# ![Pin and thread](apps/web/public/icon.svg) Red Pushpin (formerly CodeGraph)
+
+**Already installed?** Keep `@agntk/codegraph-mcp`, both commands (`codegraph-mcp` and `codegraph-dashboard`), your MCP configuration, `CODEGRAPH_*` settings and `.codegraph` data. The repository stays at `Phoenixrr2113/codebase-graph`. No reinstall or migration is needed.
 
 [![CI](https://github.com/Phoenixrr2113/codebase-graph/actions/workflows/ci.yml/badge.svg)](https://github.com/Phoenixrr2113/codebase-graph/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/Phoenixrr2113/codebase-graph/actions/workflows/codeql.yml/badge.svg)](https://github.com/Phoenixrr2113/codebase-graph/actions/workflows/codeql.yml)
@@ -7,7 +9,7 @@
 [![npm downloads](https://img.shields.io/npm/dw/%40agntk%2Fcodegraph-mcp?style=flat)](https://www.npmjs.com/package/@agntk/codegraph-mcp)
 [![MIT license](https://img.shields.io/github/license/Phoenixrr2113/codebase-graph)](LICENSE)
 
-CodeGraph turns source code and project knowledge into a searchable graph for AI agents and developers. It parses code with tree-sitter, stores structural and temporal relationships in FalkorDB, and exposes five focused tools through the Model Context Protocol (MCP).
+Red Pushpin turns source code and project knowledge into a searchable graph for AI agents and developers. It parses code with tree-sitter, stores structural and temporal relationships in FalkorDB, and exposes five focused tools through the Model Context Protocol (MCP).
 
 ## Access the project
 
@@ -34,7 +36,7 @@ The public npm package is `@agntk/codegraph-mcp`. Version `0.1.0` provides the `
 
 ## Choose how to start
 
-CodeGraph requires Node.js 20 or newer. The npm commands below install the public `@agntk/codegraph-mcp` package from the registry.
+Red Pushpin requires Node.js 20 or newer. The npm commands below install the public `@agntk/codegraph-mcp` package from the registry.
 
 ### Agent-first with MCP
 
@@ -51,7 +53,7 @@ Add this server configuration to an MCP client:
 }
 ```
 
-In the first conversation, ask the agent to check CodeGraph status:
+In the first conversation, ask the agent to check Red Pushpin status:
 
 ```json
 {"method":"tools/call","params":{"name":"codebase","arguments":{"action":"status"}}}
@@ -91,9 +93,9 @@ The dashboard and MCP server are separate entry points. They can run at the same
 | Windows x64 | External FalkorDB | Node.js 20 or newer | Set the external variables below |
 | Linux arm64 and other platforms | External FalkorDB | Node.js 20 or newer | Set the external variables below |
 
-An explicit `CODEGRAPH_DRIVER` always wins. Without it, a configured `FALKORDB_URL` or `FALKORDB_HOST` selects external FalkorDB. Otherwise CodeGraph selects embedded FalkorDBLite on Linux x64, or on Apple silicon macOS when its native libraries are present, and falls back to external FalkorDB if the embedded package cannot load. All other platforms default to external FalkorDB.
+An explicit `CODEGRAPH_DRIVER` always wins. Without it, a configured `FALKORDB_URL` or `FALKORDB_HOST` selects external FalkorDB. Otherwise Red Pushpin selects embedded FalkorDBLite on Linux x64, or on Apple silicon macOS when its native libraries are present, and falls back to external FalkorDB if the embedded package cannot load. All other platforms default to external FalkorDB.
 
-`CODEGRAPH_DATA_DIR` defaults to `~/.codegraph`; the MCP project configuration is stored at `~/.codegraph/mcp-context.json`. Embedded database storage separately defaults to `<current working directory>/.codegraph/falkordb`. If that database path is too long for a Unix socket, CodeGraph relocates it to `~/.codegraph/graphs/<12-hex-digest>`. Set `CODEGRAPH_DATA_DIR` to a writable directory for MCP configuration, and set `CODEGRAPH_DB_PATH` to a writable directory for embedded database files.
+`CODEGRAPH_DATA_DIR` defaults to `~/.codegraph`; the MCP project configuration is stored at `~/.codegraph/mcp-context.json`. Embedded database storage separately defaults to `<current working directory>/.codegraph/falkordb`. If that database path is too long for a Unix socket, Red Pushpin relocates it to `~/.codegraph/graphs/<12-hex-digest>`. Set `CODEGRAPH_DATA_DIR` to a writable directory for MCP configuration, and set `CODEGRAPH_DB_PATH` to a writable directory for embedded database files.
 
 For external FalkorDB, set either a URL:
 
@@ -110,7 +112,7 @@ FALKORDB_HOST=host
 FALKORDB_PORT=6379
 ```
 
-One database server runs per data directory; a second CodeGraph process attaches to it.
+One database server runs per data directory; a second Red Pushpin process attaches to it.
 
 ## Embeddings and privacy
 
@@ -123,7 +125,7 @@ One database server runs per data directory; a second CodeGraph process attaches
 
 If no provider is set, a configured Voyage key selects Voyage, a configured OpenRouter key selects OpenRouter, and no key selects local. Set `CODEGRAPH_EMBEDDING_PROVIDER` explicitly when you need to pin the choice.
 
-Provider, model, and dimension are stored with the graph. If any of them changes, CodeGraph blocks graph mutation with this remedy: `Run an explicit re-embed migration or a full reindex before using the requested embedding profile.`
+Provider, model, and dimension are stored with the graph. If any of them changes, Red Pushpin blocks graph mutation with this remedy: `Run an explicit re-embed migration or a full reindex before using the requested embedding profile.`
 
 ## MCP tools
 
@@ -142,8 +144,8 @@ Set `CODEGRAPH_RAW_TOOLS=true` to expose lower-level handlers alongside the five
 | Variable | Purpose |
 | --- | --- |
 | `CODEGRAPH_DRIVER` | `falkordblite` for embedded storage or `falkordb` for an external service; defaults by platform as described above |
-| `CODEGRAPH_DATA_DIR` | MCP configuration directory, default `~/.codegraph`; must be writable by the CodeGraph process |
-| `CODEGRAPH_DB_PATH` | Embedded FalkorDBLite data path, default `<current working directory>/.codegraph/falkordb`; must be writable by the CodeGraph process |
+| `CODEGRAPH_DATA_DIR` | MCP configuration directory, default `~/.codegraph`; must be writable by the Red Pushpin process |
+| `CODEGRAPH_DB_PATH` | Embedded FalkorDBLite data path, default `<current working directory>/.codegraph/falkordb`; must be writable by the Red Pushpin process |
 | `FALKORDB_URL` | External FalkorDB host and port |
 | `FALKORDB_HOST` | External FalkorDB host, default `localhost` |
 | `FALKORDB_PORT` | External FalkorDB port, default `6379` |
@@ -213,4 +215,4 @@ The marketing site lives in [`apps/web`](apps/web/), and the reproducible search
 
 ## License
 
-CodeGraph is available under the [MIT License](LICENSE).
+Red Pushpin is available under the [MIT License](LICENSE).

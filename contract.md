@@ -1,0 +1,9 @@
+# Red Pushpin
+
+Red Pushpin helps developers trace code, changes and project knowledge. The website and guides use the public name. Preserve the existing package, commands, MCP tools, configuration and storage paths when changing the site or its dependencies. Keep local indexing and the dashboard usable without a hosted account.
+
+## Maintenance
+
+Changes go through review and the checks in [CI](.github/workflows/ci.yml). Keep dependency upgrades compatible with the [published manifest](packages/npm-package/lib/package-metadata.mjs). Check both the workspace and a fresh npm consumer because workspace overrides do not reach installed packages. Exercise the packed server and dashboard before merging distribution changes.
+
+CI runs on pushes and pull requests as configured in the workflows. This repository has no unattended business jobs. A product change does not authorize publication of a package, a change to user data or an external service commitment. The maintainer decides releases and changes to compatibility guarantees.

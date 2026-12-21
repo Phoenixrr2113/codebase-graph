@@ -1,109 +1,104 @@
 "use client"
 
+import { useState } from "react"
 import Image from "next/image"
 import { motion } from "framer-motion"
-import { ArrowRight, BookOpen, Github, ShieldCheck } from "lucide-react"
+import { ArrowRight, BookOpen, Github } from "lucide-react"
 import { Button } from "@/components/ui/button"
-import { Spotlight } from "@/components/ui/spotlight"
 
-const stats = [
-  { value: "5", label: "MCP tool groups" },
-  { value: "25", label: "actions" },
-  { value: "768", label: "local dimensions" },
+const views = [
+  { label: "Neighbors", file: "expansion", alt: "The selected class sits at the center of its expanded connections." },
+  { label: "Symbols", file: "symbols", alt: "The most connected symbols appear first. Load the next group without losing your place." },
+  { label: "Files", file: "files", alt: "Follow dependencies between files. Toggle Externals to include unresolved modules." },
 ]
 
 export function HeroSection() {
+  const [view, setView] = useState(views[0])
+
   return (
-    <section id="product" className="relative overflow-hidden px-4 pb-20 pt-28 sm:px-6 sm:pt-36 lg:pb-28">
-      <Spotlight className="-top-40 left-0 md:-top-20 md:left-60" fill="hsl(var(--accent))" />
-      <div className="absolute inset-0 opacity-25 [background-image:linear-gradient(to_right,var(--border)_1px,transparent_1px),linear-gradient(to_bottom,var(--border)_1px,transparent_1px)] [background-size:36px_36px]" />
-      <div className="pointer-events-none absolute inset-0 bg-background [mask-image:radial-gradient(ellipse_at_center,transparent_10%,black_80%)]" />
+    <section id="product" className="px-4 pt-20 sm:pt-24 pb-12 sm:px-6 lg:pt-36">
+      <div className="mx-auto max-w-6xl">
+        <div className="grid items-center gap-9 lg:grid-cols-[4fr_5fr]">
+          <div>
+            <p className="mb-4 font-mono text-sm font-bold text-accent">Red Pushpin (formerly CodeGraph)</p>
+            <motion.h1
+              initial={{ opacity: 0, y: 18 }}
+              animate={{ opacity: 1, y: 0 }}
+              className="text-[clamp(2.25rem,12vw,3rem)] leading-[0.98] font-black tracking-[-0.055em] sm:text-6xl lg:text-7xl"
+            >
+              What changes <br />if I touch <span className="text-accent">this?</span>
+            </motion.h1>
+            <p className="mt-4 max-w-xl text-base leading-6 sm:text-lg text-muted-foreground">
+              Trace callers, files that change together and the notes behind a decision.
+            </p>
+            <p className="mt-3 font-semibold">Local-first code graph for AI agents and developers.</p>
 
-      <div className="relative z-10 mx-auto max-w-6xl">
-        <div className="mx-auto max-w-4xl text-center">
-          <motion.div
-            initial={{ opacity: 0, y: 16 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="mb-6 inline-flex items-center gap-2 rounded-full border border-accent/30 bg-accent/10 px-3 py-1.5 text-xs font-medium text-accent sm:text-sm"
-          >
-            <ShieldCheck className="size-4" aria-hidden="true" />
-            Local-first. Source available. Built for MCP.
-          </motion.div>
-
-          <motion.h1
-            initial={{ opacity: 0, y: 18 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.08 }}
-            className="text-balance text-4xl font-semibold tracking-[-0.04em] sm:text-6xl lg:text-7xl"
-          >
-            Local-first code graph for AI agents and developers.
-          </motion.h1>
-
-          <motion.p
-            initial={{ opacity: 0, y: 18 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.16 }}
-            className="mx-auto mt-6 max-w-2xl text-pretty text-base leading-7 text-muted-foreground sm:text-lg"
-          >
-            CodeGraph indexes supported code structure, relationships, git history, and project knowledge into a queryable graph. Explore it in the dashboard or give an MCP client bounded tools for search, analysis, and recall.
-          </motion.p>
-
-          <motion.div
-            initial={{ opacity: 0, y: 18 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.24 }}
-            className="mt-8 flex flex-col justify-center gap-3 sm:flex-row"
-          >
-            <Button size="lg" className="h-12 bg-accent px-7 text-accent-foreground hover:bg-accent/90" asChild>
-              <a href="https://github.com/Phoenixrr2113/codebase-graph" target="_blank" rel="noopener noreferrer">
-                <Github className="mr-2 size-4" aria-hidden="true" />
-                View source
-                <ArrowRight className="ml-2 size-4" aria-hidden="true" />
+            <motion.div
+              initial={{ opacity: 0, y: 18 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ delay: 0.24 }}
+              className="mt-5 flex flex-wrap gap-2 sm:gap-3"
+            >
+              <Button size="lg" className="h-11 bg-accent px-7 text-accent-foreground hover:bg-accent/90" asChild>
+                <a href="https://github.com/Phoenixrr2113/codebase-graph" target="_blank" rel="noopener noreferrer">
+                  <Github className="hidden size-4 sm:block" aria-hidden="true" />
+                  View source
+                  <ArrowRight className="hidden size-4 sm:block" aria-hidden="true" />
+                </a>
+              </Button>
+              <Button size="lg" variant="outline" className="h-11 px-7" asChild>
+                <a href="https://github.com/Phoenixrr2113/codebase-graph#dashboard-first-in-a-browser" target="_blank" rel="noopener noreferrer">
+                  <BookOpen className="hidden size-4 sm:block" aria-hidden="true" />
+                  Read setup
+                </a>
+              </Button>
+            </motion.div>
+          </div>
+          <figure className="relative min-w-0 border border-border bg-card p-2 shadow-[6px_6px_0_var(--accent)] sm:p-4">
+            <svg viewBox="0 0 300 40" aria-hidden="true" className="absolute -top-6 left-0 h-12 w-full text-accent" fill="none">
+              <motion.path d="M8 34 144 10 292 30" stroke="currentColor" strokeWidth="2"
+                initial={{ pathLength: 0 }} animate={{ pathLength: 1 }} transition={{ duration: 0.7 }} />
+              <circle cx="144" cy="10" r="8" fill="currentColor" stroke="var(--background)" strokeWidth="2" />
+            </svg>
+            <motion.div key={view.file} initial={{ opacity: 0, x: 12 }} animate={{ opacity: 1, x: 0 }}>
+              <a href={`/captures/explorer-${view.file}.jpg`} className="block cursor-zoom-in"
+                aria-label={`Open full-size ${view.label} screenshot`}>
+                <Image src={`/captures/explorer-${view.file}.jpg`} alt={view.alt}
+                  width={1800} height={1100} priority
+                  className="aspect-[1.8] w-full border border-border object-cover sm:aspect-auto" />
               </a>
-            </Button>
-            <Button size="lg" variant="outline" className="h-12 px-7" asChild>
-              <a href="https://github.com/Phoenixrr2113/codebase-graph#dashboard-first-in-a-browser" target="_blank" rel="noopener noreferrer">
-                <BookOpen className="mr-2 size-4" aria-hidden="true" />
-                Read setup
-              </a>
-            </Button>
-          </motion.div>
-
-          <motion.aside
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            transition={{ delay: 0.35 }}
-            className="mx-auto mt-5 max-w-2xl rounded-lg border border-emerald-400/30 bg-emerald-400/10 px-4 py-3 text-left text-xs leading-5 text-emerald-100 sm:text-sm"
-            aria-label="Package publication status"
-          >
-            <strong>Available on npm.</strong> Install <code>@agntk/codegraph-mcp@0.1.0</code> with <code>npx -y @agntk/codegraph-mcp</code>, or launch the dashboard with <code>npx -y -p @agntk/codegraph-mcp codegraph-dashboard</code>.
-          </motion.aside>
+            </motion.div>
+            <figcaption className="mt-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="hidden font-mono text-xs font-semibold uppercase sm:inline">Graph Explorer</span>
+                <div role="group" aria-label="Explorer screenshots" className="flex flex-wrap">
+                  {views.map((item) => (
+                    <button key={item.file} type="button" onClick={() => setView(item)}
+                      aria-pressed={view === item}
+                      className="min-h-11 px-2 text-sm font-semibold hover:underline aria-pressed:bg-accent aria-pressed:text-accent-foreground sm:px-3">
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <p aria-live="polite" className="mt-2 min-h-10 text-sm leading-5 text-muted-foreground">{view.alt}</p>
+            </figcaption>
+          </figure>
         </div>
 
-        <motion.div
-          initial={{ opacity: 0, y: 24 }}
-          animate={{ opacity: 1, y: 0 }}
-          transition={{ delay: 0.32, duration: 0.6 }}
-          className="mt-12 overflow-hidden rounded-2xl border border-border/80 bg-card/70 p-2 shadow-2xl shadow-accent/5 sm:p-3"
-        >
-          <Image
-            src="/captures/explorer-symbols.jpg"
-            alt="CodeGraph dashboard Graph Explorer in Symbols mode, showing the most-connected-first graph window with exact node and edge totals and paging controls"
-            width={1800}
-            height={1100}
-            priority
-            className="h-auto w-full rounded-xl border border-border"
-          />
-        </motion.div>
-
-        <dl className="mx-auto mt-6 grid max-w-2xl grid-cols-3 divide-x divide-border rounded-xl border border-border bg-card/60 py-4">
-          {stats.map((stat) => (
-            <div key={stat.label} className="px-3 text-center">
-              <dd className="text-xl font-semibold tabular-nums text-foreground sm:text-2xl">{stat.value}</dd>
-              <dt className="mt-1 text-[10px] uppercase tracking-[0.14em] text-muted-foreground sm:text-xs">{stat.label}</dt>
-            </div>
-          ))}
-        </dl>
+        <aside className="mt-12 grid gap-4 border-y border-border py-6 text-sm leading-6 wrap-anywhere md:grid-cols-[4fr_5fr] md:gap-9" aria-label="Package publication status">
+          <div>
+            <p className="font-mono font-bold text-accent">Available on npm</p>
+            <p><code>@agntk/codegraph-mcp@0.1.0</code></p>
+            <p className="text-muted-foreground">5 tool groups, 25 actions, 768 local embedding dimensions.</p>
+          </div>
+          <dl className="grid content-center gap-y-2 sm:grid-cols-[7rem_1fr]">
+            <dt className="font-bold">MCP server</dt>
+            <dd><code>npx -y @agntk/codegraph-mcp</code></dd>
+            <dt className="font-bold">Dashboard</dt>
+            <dd><code>npx -y -p @agntk/codegraph-mcp codegraph-dashboard</code></dd>
+          </dl>
+        </aside>
       </div>
     </section>
   )

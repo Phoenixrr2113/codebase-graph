@@ -73,10 +73,17 @@ describe('extractAdvisories', () => {
 });
 
 describe('partitionAdvisories', () => {
+  const previouslyReviewed = [{ advisory: 'GHSA-f88m-g3jw-g9cj', package: 'sharp' }];
+
+  it('blocks a regression to the old sharp dependency', () => {
+    const { blocking } = partitionAdvisories(extractAdvisories(sharpReport), acknowledgedAdvisories);
+    expect(blocking.map((item) => item.package)).toEqual(['sharp']);
+  });
+
   it('treats the reviewed sharp advisory as acknowledged, not blocking', () => {
     const { blocking, stale } = partitionAdvisories(
       extractAdvisories(sharpReport),
-      acknowledgedAdvisories,
+      previouslyReviewed,
     );
     expect(blocking).toEqual([]);
     expect(stale).toEqual([]);
@@ -102,12 +109,12 @@ describe('partitionAdvisories', () => {
     const advisories = [
       { advisory: 'GHSA-f88m-g3jw-g9cj', package: 'not-sharp', severity: 'high', url: '' },
     ];
-    const { blocking } = partitionAdvisories(advisories, acknowledgedAdvisories);
+    const { blocking } = partitionAdvisories(advisories, previouslyReviewed);
     expect(blocking).toHaveLength(1);
   });
 
   it('reports an acknowledgement that no longer matches anything as stale', () => {
-    const { stale } = partitionAdvisories([], acknowledgedAdvisories);
+    const { stale } = partitionAdvisories([], previouslyReviewed);
     expect(stale.map((item) => item.advisory)).toContain('GHSA-f88m-g3jw-g9cj');
   });
 });

@@ -1,7 +1,8 @@
 "use client"
 
+import Image from "next/image"
 import { motion } from "framer-motion"
-import { FileText, Github, GitGraph, LockKeyhole, Scale, ShieldAlert } from "lucide-react"
+import { FileText, Github, LockKeyhole, Scale, ShieldAlert } from "lucide-react"
 
 const technicalDetails = [
   "5 MCP tool groups",
@@ -40,11 +41,9 @@ export function Footer() {
       <div className="mx-auto max-w-6xl">
         <div className="flex flex-col gap-8 sm:flex-row sm:items-center sm:justify-between">
           <motion.a href="#product" whileHover={{ scale: 1.02 }} className="flex items-center gap-2.5 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-accent">
-            <span className="flex size-8 items-center justify-center rounded-lg border border-accent/20 bg-accent/10">
-              <GitGraph className="size-4 text-accent" aria-hidden="true" />
-            </span>
+            <Image src="/icon.svg" alt="" width={38} height={38} className="rounded-sm" />
             <span>
-              <span className="block font-semibold">CodeGraph</span>
+              <span className="block text-lg font-black tracking-tight">Red Pushpin</span>
               <span className="block text-xs text-muted-foreground">Local-first code intelligence</span>
             </span>
           </motion.a>
@@ -66,7 +65,7 @@ export function Footer() {
         </div>
 
         <div className="mt-8 border-t border-border pt-6 text-xs text-muted-foreground">
-          <p>MIT licensed. Built in the open by CodeGraph contributors.</p>
+          <p>MIT licensed. Built in the open by Red Pushpin contributors.</p>
         </div>
       </div>
     </footer>

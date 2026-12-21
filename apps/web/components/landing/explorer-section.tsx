@@ -30,7 +30,7 @@ export function ExplorerSection() {
           <p className="text-xs font-semibold uppercase tracking-[0.2em] text-accent">Explorer proof</p>
           <h2 className="mt-3 text-balance text-3xl font-semibold tracking-tight sm:text-5xl">A large graph stays countable, pageable, and oriented.</h2>
           <p className="mt-5 text-sm leading-7 text-muted-foreground sm:text-base">
-            CodeGraph reports exact totals while rendering bounded windows. On this final project-scoped index, the explorer counted 19,055 visible nodes. Its 1,000-node compact response was 305,248 bytes instead of 750,767 bytes, 59% smaller than the legacy wire format.
+            Red Pushpin reports exact totals while rendering bounded windows. On this final project-scoped index, the explorer counted 19,055 visible nodes. Its 1,000-node compact response was 305,248 bytes instead of 750,767 bytes, 59% smaller than the legacy wire format.
           </p>
         </div>
 
@@ -55,7 +55,7 @@ export function ExplorerSection() {
           <figure className="overflow-hidden rounded-xl border border-border bg-card p-2 lg:col-span-2">
             <Image
               src="/captures/explorer-symbols.jpg"
-              alt="CodeGraph Graph Explorer in Symbols mode with exact loaded and total counts, most-connected-first ordering, Previous and Next paging, and Load next controls"
+              alt="Red Pushpin Graph Explorer in Symbols mode with exact loaded and total counts, most-connected-first ordering, Previous and Next paging, and Load next controls"
               width={1800}
               height={1100}
               className="h-auto w-full rounded-lg"
@@ -65,7 +65,7 @@ export function ExplorerSection() {
           <figure className="overflow-hidden rounded-xl border border-border bg-card p-2">
             <Image
               src="/captures/explorer-files.jpg"
-              alt="CodeGraph Graph Explorer in Files mode with the Externals visibility toggle and exact file graph totals"
+              alt="Red Pushpin Graph Explorer in Files mode with the Externals visibility toggle and exact file graph totals"
               width={1800}
               height={1100}
               className="h-auto w-full rounded-lg"
@@ -75,7 +75,7 @@ export function ExplorerSection() {
           <figure className="overflow-hidden rounded-xl border border-border bg-card p-2">
             <Image
               src="/captures/explorer-expansion.jpg"
-              alt="CodeGraph Graph Explorer after in-place neighbor expansion, with the selected node and its newly added neighbors visible in the preserved viewport"
+              alt="Red Pushpin Graph Explorer after in-place neighbor expansion, with the selected node and its newly added neighbors visible in the preserved viewport"
               width={1800}
               height={1100}
               className="h-auto w-full rounded-lg"

@@ -1,6 +1,6 @@
-# CodeGraph: AI Assistant Skill Document
+# Red Pushpin: AI Assistant Skill Document
 
-CodeGraph indexes codebases into a graph database (FalkorDB) and provides MCP tools for code search, context retrieval, repository analysis, knowledge management, and raw graph queries.
+Red Pushpin indexes codebases into a graph database (FalkorDB) and provides MCP tools for code search, context retrieval, repository analysis, knowledge management, and raw graph queries.
 
 ## Quick Start
 
@@ -40,7 +40,7 @@ search({ action: "context", file: "src/service.ts", includeRelationships: true }
 search({ action: "context", symbol: "enrichedSearchV2" })
 ```
 
-**Multi-step questions:** for complex queries that need iterative refinement, chain `search` calls in your agent. Examine results, refine the query, and search again. CodeGraph stays focused on per-call retrieval quality; orchestration is the agent's job.
+**Multi-step questions:** for complex queries that need iterative refinement, chain `search` calls in your agent. Examine results, refine the query, and search again. Red Pushpin stays focused on per-call retrieval quality; orchestration is the agent's job.
 
 ### 2. `knowledge`: Knowledge graph (8 actions)
 
@@ -192,7 +192,7 @@ query({ cypher: "MATCH (f:Function) WHERE f.name CONTAINS $name RETURN f.name, f
 ## Environment
 
 - **Graph DB**: Embedded FalkorDBLite on Linux x64 and Apple silicon macOS. Apple silicon requires Homebrew `libomp` and `openssl@3`. Other platforms use external FalkorDB.
-- **Storage concurrency**: One database server runs per data directory. A second CodeGraph process attaches to it.
+- **Storage concurrency**: One database server runs per data directory. A second Red Pushpin process attaches to it.
 - **Search**: Local 768-dimension embeddings are the no-key default. Voyage and OpenRouter require their provider keys. `none` is the explicit structural-only option.
 - **Embedding migration**: A provider, model, or dimension switch requires an explicit re-embed migration or a full reindex.
 - **Dashboard and API**: One `codegraph-dashboard` process serves both on the URL it prints. A fresh database opens on guided setup with Browse, indexing, and progress.
@@ -201,4 +201,4 @@ query({ cypher: "MATCH (f:Function) WHERE f.name CONTAINS $name RETURN f.name, f
 
 ## Public Benchmark: CGBench v1
 
-Cross-system retrieval benchmark at `benchmarks/cgbench-v1/`. Compares CodeGraph against 7 named competitors on a uniform 6-task battery (NL→code, structural, multi-hop, bitemporal, linked code+knowledge, document ingestion). Results published in [`benchmarks/cgbench-v1/BENCHMARKS.md`](benchmarks/cgbench-v1/BENCHMARKS.md). Methodology: [`benchmarks/cgbench-v1/COMPETITORS.md`](benchmarks/cgbench-v1/COMPETITORS.md), [`benchmarks/cgbench-v1/questions/REVIEW.md`](benchmarks/cgbench-v1/questions/REVIEW.md).
+Cross-system retrieval benchmark at `benchmarks/cgbench-v1/`. Compares Red Pushpin against 7 named competitors on a uniform 6-task battery (NL→code, structural, multi-hop, bitemporal, linked code+knowledge, document ingestion). Results published in [`benchmarks/cgbench-v1/BENCHMARKS.md`](benchmarks/cgbench-v1/BENCHMARKS.md). Methodology: [`benchmarks/cgbench-v1/COMPETITORS.md`](benchmarks/cgbench-v1/COMPETITORS.md), [`benchmarks/cgbench-v1/questions/REVIEW.md`](benchmarks/cgbench-v1/questions/REVIEW.md).

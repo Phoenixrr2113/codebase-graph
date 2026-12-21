@@ -70,7 +70,7 @@ pnpm pack:npm
 
 `pnpm release:check` starts with that command, then boots the source API, audits the consumer dependency tree, and runs the basic smoke against the exact generated tarball.
 
-Installed runtime defaults are part of the package contract. `API_PORT` defaults to `3001`. `CODEGRAPH_DATA_DIR` defaults to `~/.codegraph`, with MCP configuration at `~/.codegraph/mcp-context.json`; embedded database files separately default to `<current working directory>/.codegraph/falkordb`. Without an explicit embedding provider, CodeGraph selects Voyage when `VOYAGE_API_KEY` is set, then OpenRouter when `OPENROUTER_API_KEY` is set, then local when neither key is set. Without an explicit database driver, a configured external host selects FalkorDB; otherwise Linux x64 and Apple silicon macOS with the required native libraries default to embedded FalkorDBLite when its package loads, while other platforms and failed embedded loads default to external FalkorDB.
+Installed runtime defaults are part of the package contract. `API_PORT` defaults to `3001`. `CODEGRAPH_DATA_DIR` defaults to `~/.codegraph`, with MCP configuration at `~/.codegraph/mcp-context.json`; embedded database files separately default to `<current working directory>/.codegraph/falkordb`. Without an explicit embedding provider, Red Pushpin selects Voyage when `VOYAGE_API_KEY` is set, then OpenRouter when `OPENROUTER_API_KEY` is set, then local when neither key is set. Without an explicit database driver, a configured external host selects FalkorDB; otherwise Linux x64 and Apple silicon macOS with the required native libraries default to embedded FalkorDBLite when its package loads, while other platforms and failed embedded loads default to external FalkorDB.
 
 From the repository root:
 

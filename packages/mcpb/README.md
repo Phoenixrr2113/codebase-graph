@@ -1,6 +1,6 @@
 # @codegraph/mcpb
 
-Private workspace builder for the platform-local CodeGraph MCPB desktop extension. It is an artifact-staging package, not a registry distribution.
+Private workspace builder for the platform-local Red Pushpin MCPB desktop extension. It is an artifact-staging package, not a registry distribution.
 
 The build bundles the compiled MCP server, copies its locked native parser dependencies, and produces `packages/mcpb/dist.mcpb`. Because native dependencies are copied from the current workspace, an artifact must be built and tested on the platform where it will be installed.
 

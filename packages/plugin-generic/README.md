@@ -1,6 +1,6 @@
 # @codegraph/plugin-generic
 
-Config-driven language plugin factory for CodeGraph. Takes a declarative language configuration and returns a fully-formed `LanguagePlugin`, reducing per-language plugin code from ~500-1000 lines to ~100-150 lines of config.
+Config-driven language plugin factory for Red Pushpin. Takes a declarative language configuration and returns a fully-formed `LanguagePlugin`, reducing per-language plugin code from ~500-1000 lines to ~100-150 lines of config.
 
 ## API
 

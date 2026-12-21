@@ -63,7 +63,7 @@ export function SetupSection() {
           <figure className="overflow-hidden rounded-xl border border-border bg-card p-2">
             <Image
               src="/captures/guided-setup.jpg"
-              alt="CodeGraph guided setup showing embedded FalkorDBLite ownership, the local 768-dimensional embedding profile, and the Browse project control"
+              alt="Red Pushpin guided setup showing embedded FalkorDBLite ownership, the local 768-dimensional embedding profile, and the Browse project control"
               width={1440}
               height={1000}
               className="h-auto w-full rounded-lg"
@@ -73,7 +73,7 @@ export function SetupSection() {
           <figure className="overflow-hidden rounded-xl border border-border bg-card p-2">
             <Image
               src="/captures/indexing-progress.jpg"
-              alt="CodeGraph guided setup reporting live structure indexing progress while writing graph data"
+              alt="Red Pushpin guided setup reporting live structure indexing progress while writing graph data"
               width={1440}
               height={1000}
               className="h-auto w-full rounded-lg"

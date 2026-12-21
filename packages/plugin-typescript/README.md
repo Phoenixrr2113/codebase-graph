@@ -1,6 +1,6 @@
 # @codegraph/plugin-typescript
 
-TypeScript/JavaScript/React language plugin for CodeGraph. Provides grammar lookup and entity extraction for TS/JS/React files using tree-sitter-typescript.
+TypeScript/JavaScript/React language plugin for Red Pushpin. Provides grammar lookup and entity extraction for TS/JS/React files using tree-sitter-typescript.
 
 ## Supported Extensions
 

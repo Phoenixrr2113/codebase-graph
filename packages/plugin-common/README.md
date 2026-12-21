@@ -1,6 +1,6 @@
 # @codegraph/plugin-common
 
-Shared utilities for all CodeGraph language plugins. Eliminates duplicated AST traversal, ID generation, and grammar helper functions across 6+ language plugins.
+Shared utilities for all Red Pushpin language plugins. Eliminates duplicated AST traversal, ID generation, and grammar helper functions across 6+ language plugins.
 
 ## API
 

@@ -1,6 +1,6 @@
 # @codegraph/plugin-python
 
-Python language plugin for CodeGraph. Extracts code entities from Python source files using tree-sitter-python.
+Python language plugin for Red Pushpin. Extracts code entities from Python source files using tree-sitter-python.
 
 ## Supported Extensions
 

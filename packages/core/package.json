@@ -28,14 +28,14 @@
     "@codegraph/plugin-rust": "workspace:*",
     "@codegraph/plugin-typescript": "workspace:*",
     "@codegraph/types": "workspace:*",
-    "ai": "^6.0.193",
+    "ai": "^6.0.352",
     "chokidar": "5.0.0",
     "fast-glob": "^3.3.3",
-    "glob": "^10.5.0",
+    "glob": "^15.0.9",
     "ignore": "^7.0.5",
-    "simple-git": "^3.36.0",
+    "simple-git": "^4.3.0",
     "tree-sitter": "^0.22.4",
-    "zod": "^3.25.76"
+    "zod": "^4.6.7"
   },
   "optionalDependencies": {
     "@codegraph/plugin-languages": "workspace:*"

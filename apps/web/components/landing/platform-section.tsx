@@ -39,7 +39,7 @@ export function PlatformSection() {
               Single-owner embedded storage
             </div>
             <p className="mt-2 text-sm leading-6 text-muted-foreground">
-              One process owns the FalkorDBLite lease. A second CodeGraph process attaches through the published socket, and closing an attached process does not release the owner&apos;s lease.
+              One process owns the FalkorDBLite lease. A second Red Pushpin process attaches through the published socket, and closing an attached process does not release the owner&apos;s lease.
             </p>
           </div>
         </div>

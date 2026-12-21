@@ -17,7 +17,7 @@ The local model downloads automatically on first use and runs through `@huggingf
 
 ## Persisted profile and migration
 
-CodeGraph persists the selected provider, model, and vector dimension with the graph schema. If the requested profile differs from the stored profile, setup reports `migration-required` and graph mutation is blocked. An explicit re-embed migration or full reindex is required before writes continue. This applies even when two models happen to share a dimension.
+Red Pushpin persists the selected provider, model, and vector dimension with the graph schema. If the requested profile differs from the stored profile, setup reports `migration-required` and graph mutation is blocked. An explicit re-embed migration or full reindex is required before writes continue. This applies even when two models happen to share a dimension.
 
 ## Reranking
 

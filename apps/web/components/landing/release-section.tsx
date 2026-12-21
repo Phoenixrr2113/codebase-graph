@@ -57,7 +57,7 @@ export function ReleaseSection() {
           ))}
         </div>
 
-        <div className="mt-6 rounded-xl border border-emerald-400/30 bg-emerald-400/10 p-5 text-sm leading-6 text-emerald-100">
+        <div className="mt-6 rounded-xl border border-accent/30 bg-accent/5 p-5 text-sm leading-6 text-foreground">
           <strong>Published package:</strong> <code>@agntk/codegraph-mcp@0.1.0</code> is available from the public npm registry with the <code>codegraph-mcp</code> and <code>codegraph-dashboard</code> bins.
         </div>
       </div>
