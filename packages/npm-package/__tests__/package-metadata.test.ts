@@ -25,11 +25,11 @@ const packageManifest = {
 const dependencyManifests = {
   '@codegraph/mcp-server': {
     name: '@codegraph/mcp-server',
-    dependencies: { '@modelcontextprotocol/sdk': '^1.30.0' },
+    dependencies: { '@modelcontextprotocol/sdk': '^1.32.3' },
   },
   '@codegraph/plugin-nlp': {
     name: '@codegraph/plugin-nlp',
-    dependencies: { '@huggingface/transformers': '^3.8.1' },
+    dependencies: { '@huggingface/transformers': '^4.3.2' },
   },
   '@codegraph/plugin-go': {
     name: '@codegraph/plugin-go',
@@ -91,8 +91,8 @@ describe('createPublishedManifest', () => {
     const manifest = createPublishedManifest({ packageManifest, dependencyManifests });
 
     expect(manifest.dependencies).toMatchObject({
-      '@huggingface/transformers': '^3.8.1',
-      '@modelcontextprotocol/sdk': '^1.30.0',
+      '@huggingface/transformers': '^4.3.2',
+      '@modelcontextprotocol/sdk': '^1.32.3',
       'tree-sitter': '^0.22.4',
       'tree-sitter-go': '^0.23.4',
       'tree-sitter-python': '^0.21.0',

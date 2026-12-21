@@ -5,7 +5,7 @@
  * Creates Commit nodes and MODIFIED_IN edges from Files to Commits.
  */
 
-import simpleGit, { type SimpleGit, type LogResult, type DefaultLogFields } from 'simple-git';
+import { simpleGit, type SimpleGit, type LogResult, type DefaultLogFields } from 'simple-git';
 import { createOperations, type GraphClient } from '@codegraph/graph';
 import type { CommitEntity, HistoryWindowOptions } from '@codegraph/types';
 import { createLogger } from '@codegraph/logger';

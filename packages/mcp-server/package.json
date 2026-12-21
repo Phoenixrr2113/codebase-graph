@@ -28,12 +28,12 @@
     "@codegraph/logger": "workspace:*",
     "@codegraph/plugin-nlp": "workspace:*",
     "@modelcontextprotocol/ext-apps": "^1.7.2",
-    "@modelcontextprotocol/sdk": "^1.30.0",
-    "glob": "^10.5.0"
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "glob": "^15.0.9"
   },
   "devDependencies": {
     "@types/node": "^22.19.19",
-    "ai": "^6.0.193",
+    "ai": "^6.0.352",
     "esbuild": "^0.27.7",
     "tsx": "^4.22.3",
     "typescript": "^5.9.3",

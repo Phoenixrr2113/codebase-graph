@@ -1,0 +1,153 @@
+{
+  "version": 2,
+  "about": "Red Pushpin public product and package compatibility",
+  "groups": [
+    "Project"
+  ],
+  "relationTypes": [
+    {
+      "type": "depends-on",
+      "meaning": "Needs the target to operate."
+    }
+  ],
+  "terms": [
+    {
+      "id": "product",
+      "term": "Red Pushpin",
+      "group": "Project",
+      "meaning": "The website and guides introduce the public brand while the installed tools retain their original names.",
+      "setBy": [
+        "contract.md",
+        "README.md",
+        "apps/web/app/layout.tsx",
+        "apps/web/components/landing/hero-section.tsx"
+      ],
+      "relations": [],
+      "reviewed": null,
+      "verified": {
+        "on": "2026-12-21",
+        "by": "script",
+        "sources": {
+          "contract.md": "d17f941391d2",
+          "README.md": "25d28f7aa7a4",
+          "apps/web/app/layout.tsx": "048eeaaccfef",
+          "apps/web/components/landing/hero-section.tsx": "c437014d6173"
+        },
+        "meaning": "b0f3b6aa57ad",
+        "structure": "7c50dd32a1db"
+      }
+    },
+    {
+      "id": "distribution",
+      "term": "Installed package",
+      "group": "Project",
+      "meaning": "The distribution assembles the MCP server, dashboard, parsers and local model runtime with published dependency ranges and stable commands.",
+      "setBy": [
+        "packages/npm-package/package.json",
+        "packages/npm-package/lib/package-metadata.mjs",
+        "packages/npm-package/build.mjs",
+        "packages/mcp-server/package.json",
+        "packages/plugin-nlp/package.json",
+        "packages/api/package.json"
+      ],
+      "relations": [
+        {
+          "type": "depends-on",
+          "to": "product"
+        }
+      ],
+      "reviewed": null,
+      "verified": {
+        "on": "2026-12-21",
+        "by": "script",
+        "sources": {
+          "packages/npm-package/package.json": "d7f2a7ba3e37",
+          "packages/npm-package/lib/package-metadata.mjs": "9f363b3406ce",
+          "packages/npm-package/build.mjs": "782126f97b6b",
+          "packages/mcp-server/package.json": "6416efdf3cf7",
+          "packages/plugin-nlp/package.json": "8e500f83bf86",
+          "packages/api/package.json": "51c3d0528497"
+        },
+        "meaning": "d4f798468211",
+        "structure": "75ce50cce3e9"
+      }
+    },
+    {
+      "id": "dependencies",
+      "term": "Workspace dependencies",
+      "group": "Project",
+      "meaning": "The lockfile resolves the tools used for Git history, extraction, indexing and the website. The workspace pins patched transitive dependencies.",
+      "setBy": [
+        "package.json",
+        "pnpm-lock.yaml",
+        "apps/web/package.json",
+        "packages/core/package.json",
+        "packages/core/src/gitSync.ts",
+        "packages/plugin-nlp/src/extractor.ts",
+        "packages/codegraph-tools/package.json",
+        "packages/cli/package.json",
+        "benchmarks/cgbench-v1/package.json"
+      ],
+      "relations": [
+        {
+          "type": "depends-on",
+          "to": "distribution"
+        }
+      ],
+      "reviewed": null,
+      "verified": {
+        "on": "2026-12-21",
+        "by": "script",
+        "sources": {
+          "package.json": "5aeae1f62ca0",
+          "pnpm-lock.yaml": "16c0f24da419",
+          "apps/web/package.json": "7de597312caf",
+          "packages/core/package.json": "aa9198130084",
+          "packages/core/src/gitSync.ts": "daf65155d853",
+          "packages/plugin-nlp/src/extractor.ts": "27d2c09d54dc",
+          "packages/codegraph-tools/package.json": "11f1a6bc7acd",
+          "packages/cli/package.json": "cfc2f23a1616",
+          "benchmarks/cgbench-v1/package.json": "42a766b09941"
+        },
+        "meaning": "f7f2a84b44f4",
+        "structure": "2a992674fff1"
+      }
+    },
+    {
+      "id": "checks",
+      "term": "Release checks",
+      "group": "Project",
+      "meaning": "CI checks production dependencies and the npm consumer tree independently, then tests the packed installation on supported runners.",
+      "setBy": [
+        ".github/workflows/ci.yml",
+        "scripts/release/audit-consumer-tree.mjs",
+        "scripts/release/__tests__/audit-consumer-tree.test.ts",
+        "scripts/release/smoke-package.mjs",
+        "packages/npm-package/__tests__/package-metadata.test.ts"
+      ],
+      "relations": [
+        {
+          "type": "depends-on",
+          "to": "dependencies"
+        }
+      ],
+      "reviewed": null,
+      "verified": {
+        "on": "2026-12-21",
+        "by": "script",
+        "sources": {
+          ".github/workflows/ci.yml": "1708f692e9fe",
+          "scripts/release/audit-consumer-tree.mjs": "665885bbb0bb",
+          "scripts/release/__tests__/audit-consumer-tree.test.ts": "2446e1a180a9",
+          "scripts/release/smoke-package.mjs": "f64730e6fccf",
+          "packages/npm-package/__tests__/package-metadata.test.ts": "f1d75914fc67"
+        },
+        "meaning": "814210a86675",
+        "structure": "d697ca584bf5"
+      }
+    }
+  ],
+  "uncovered": [
+    "Individual parser and query internals are outside this public identity and distribution map."
+  ]
+}

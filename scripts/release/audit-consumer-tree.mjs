@@ -33,19 +33,7 @@ export const defaultThreshold = 'high';
  * Advisories we have reviewed, cannot fix from here, and accept for now.
  * Every entry must record why it is unfixable and when it was last reviewed.
  */
-export const acknowledgedAdvisories = [
-  {
-    advisory: 'GHSA-f88m-g3jw-g9cj',
-    package: 'sharp',
-    reviewedOn: '2026-08-19',
-    reason:
-      'libvips CVEs affecting sharp <0.35.0, reachable only through @huggingface/transformers. ' +
-      'Every published transformers release from 3.8.1 through 4.2.0 declares sharp ^0.34.x, so no ' +
-      'upstream version resolves to a patched sharp. CodeGraph never invokes the transformers image ' +
-      'path, so the vulnerable code is installed but not exercised. Revisit when transformers widens ' +
-      'its sharp range.',
-  },
-];
+export const acknowledgedAdvisories = [];
 
 /** Extract the GHSA identifier from an advisory URL. */
 export function advisoryIdFromUrl(url) {

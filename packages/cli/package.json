@@ -28,7 +28,7 @@
     "@codegraph/plugin-nlp": "workspace:*",
     "@codegraph/types": "workspace:*",
     "commander": "^12.1.0",
-    "glob": "^10.5.0"
+    "glob": "^15.0.9"
   },
   "devDependencies": {
     "@types/node": "^22.19.19",

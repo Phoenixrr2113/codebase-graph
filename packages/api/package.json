@@ -25,8 +25,8 @@
     "@codegraph/graph": "workspace:*",
     "@codegraph/logger": "workspace:*",
     "@codegraph/types": "workspace:*",
-    "@hono/node-server": "^1.19.14",
-    "hono": "^4.12.23"
+    "@hono/node-server": "^2.1.13",
+    "hono": "^4.13.27"
   },
   "devDependencies": {
     "@types/node": "^22.19.19",
