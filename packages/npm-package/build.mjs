@@ -171,7 +171,7 @@ Open the URL printed by the process. A fresh database opens on setup. Confirm st
 
 ## Platform and storage
 
-> **Upgrading from 0.1.0?** The embedded engine changed from Redis to Valkey. Valkey could not open our old graph (RDB format 12). Do not assume 0.1.0 can reopen a graph used by the new engine. Stop all Red Pushpin processes and copy the database folder before upgrading. To rebuild, set \`CODEGRAPH_DB_PATH\` to a new empty folder and run a full reindex.
+> **Upgrading from 0.1.0?** Graphs saved by 0.1.0 do not open in this version. The embedded database engine changed from Redis to Valkey, and Node.js 22 or newer is now required. Before upgrading, stop all Red Pushpin processes and copy the database folder. Then set \`CODEGRAPH_DB_PATH\` to a new empty folder and run a full reindex. Reindexing rebuilds the code graph. It does not bring back facts, decisions or documents you stored, so add those again. Keep the copy if you may return to 0.1.0.
 
 | Platform | Storage | Prerequisites |
 | --- | --- | --- |

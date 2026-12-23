@@ -30,7 +30,7 @@
         "by": "script",
         "sources": {
           "contract.md": "e0d9a2ef0181",
-          "README.md": "eb4cbae01e71",
+          "README.md": "f8716d9b8bc6",
           "apps/web/app/layout.tsx": "048eeaaccfef",
           "apps/web/components/landing/hero-section.tsx": "c437014d6173",
           "apps/web/components/landing/platform-section.tsx": "0f81adbf0a9a"
@@ -69,7 +69,7 @@
         "sources": {
           "packages/npm-package/package.json": "661a0ddadbb8",
           "packages/npm-package/lib/package-metadata.mjs": "694e7041b38c",
-          "packages/npm-package/build.mjs": "3cc9bbb2b2bd",
+          "packages/npm-package/build.mjs": "198b19377216",
           "packages/mcp-server/package.json": "dd13df08a75c",
           "packages/plugin-nlp/package.json": "8e500f83bf86",
           "packages/api/package.json": "51c3d0528497",
