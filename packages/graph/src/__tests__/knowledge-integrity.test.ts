@@ -49,8 +49,9 @@ it('keeps project decisions separate even when titles match', async () => {
 });
 
 it('retries one assertion without creating another edge', async () => {
-  await ops.createRelationship(edge);
-  await ops.createRelationship(edge);
+  await ops.createRelationship({...edge,requestId:'once'});
+  await ops.createRelationship({...edge,requestId:'once'});
+  expect(await ops.getEntityTimeline('Plan')).toHaveLength(1);
   expect(await current()).toMatchObject([{ fact: 'trial' }]);
 });
 
@@ -215,18 +216,18 @@ it('can read nested legacy sources without changing the stored record', async ()
 });
 
 it('orders backfills, replay, correction and concurrent evidence without overlapping intervals', async () => {
-  const dated = (validAt: number) => ({ ...edge, validAt, sampleId: String(validAt), fact: String(validAt) });
+  const dated = (validAt: number) => ({ ...edge, validAt, requestId:String(validAt), sampleId: String(validAt), fact: String(validAt) });
   const result = await ops.importEntitiesAndRelationships([], [300, 100, 200, 100].map(dated), 'test');
   expect(result.relationships).toBe(4);
   expect(await ops.getEntityTimeline('Plan')).toMatchObject([
     { validAt: 100, invalidAt: 200 }, { validAt: 200, invalidAt: 300 }, { validAt: 300, invalidAt: null },
   ]);
-  await ops.createRelationship({ ...dated(200), correction: true, fact: 'corrected' });
+  await ops.createRelationship({ ...dated(200), requestId: 'edit-200', correction: true, fact: 'corrected' });
   expect(await ops.getEntityTimeline('Plan')).toEqual(expect.arrayContaining([
     expect.objectContaining({ fact: '200', expiredAt: expect.any(Number) }),
     expect.objectContaining({ fact: 'corrected', validAt: 200, invalidAt: 300 }),
   ]));
-  await Promise.all(Array.from({ length: 10 }, (_, i) => ops.createRelationship({ ...dated(400), sampleId: 'source-' + i })));
+  await Promise.all(Array.from({ length: 10 }, (_, i) => ops.createRelationship({ ...dated(400), requestId:'source-'+i, sampleId: 'source-' + i })));
   await ops.createRelationship({ ...dated(300), validAt: 500 });
   const results = await current();
   expect(results).toMatchObject([{ fact: '400' }]);
@@ -291,13 +292,19 @@ it('K23 returns an empty result without a vector index',async()=>{
   const client=await createClient({driver:'falkordblite',databasePath:process.cwd()+'/none'});
   try {
     await client.ensureIndexes({embeddingProfile:{provider:'none',model:'none',dimension:0}});
-    expect(await createKnowledgeOperations(client).searchEntitiesByVector([1,0,0])).toEqual([]);
+    const noIndex=createKnowledgeOperations(client);
+    await noIndex.createEntity({...head,embedding:[1,0,0],project:'east'});
+    await noIndex.createEntity(tail);
+    await noIndex.createRelationship({...edge,headProject:'east',factEmbedding:[1,0,0]});
+    expect(await noIndex.searchEntitiesByVector([1,0,0])).toEqual([]);
+    expect(await noIndex.searchEntitiesByVector([1,0,0],5,{project:'east'})).toEqual([]);
+    expect(await noIndex.searchFactsByVector([1,0,0])).toEqual([]);
   } finally {await client.close();}
 });
 
 it.each([true,false])('K02 K08 K09 withdraws mistakes permanently and ignores correction retries, dated=%s',async dated=>{
   await ops.createRelationship({...edge,...(dated?{forgetAfter:new Date(300).toISOString(),forgetReason:'due'}:{})});
-  const edit={...edge,fact:'fixed',source:'edit',correction:true,validAt:dated?200:null};
+  const edit={...edge,fact:'fixed',source:'edit',correction:true,replaces:(await ops.getEntityTimeline('Plan'))[0]!.version!};
   await ops.createRelationship(edit);
   expect.soft(await ops.queryAtPointInTime(200)).toMatchObject([{fact:'fixed'}]);
   if(dated) expect.soft(await ops.queryAtPointInTime(301)).toEqual([]);
@@ -350,7 +357,7 @@ it.each(['bounded','historical','forgotten'])('K03 K04 reconciles %s alias and r
   expect(await ops.mergeEntities('Plan',head.type,'Alias',head.type)).toMatchObject({deleted:true});
   expect.soft(await ops.searchEntitiesBySource('lab')).toMatchObject([{verification:'verified',evidence:'receipt'}]);
   expect(await ops.queryAtPointInTime(250)).toMatchObject([{fact:'alias'}]);
-  expect(await current()).toMatchObject([{fact:mode==='historical'?'next':mode==='forgotten'?'trial':'alias'}]);
+  expect(await current()).toMatchObject(mode==='forgotten'?[]:[{fact:mode==='historical'?'next':'alias'}]);
 });
 
 it('checks every identity component and the generated key in UTF-8 bytes',async()=>{
@@ -372,9 +379,11 @@ it('keeps both proofs and their sources after merging aliases',async()=>{
   }
   expect(await ops.mergeEntities('Plan',head.type,'Alias',head.type)).toMatchObject({deleted:true});
   const [entity]=await ops.searchEntitiesBySource('south');
+  expect(entity?.evidence).toBe('south receipt');
+  expect(entity?.proofs?.map(p=>p.sampleIds)).toEqual([['north'],['south']]);
   expect(entity?.proofs?.map(p=>p.evidence)).toEqual(['north receipt','south receipt']);
   expect(await ops.getRelationships({source:'south'})).toMatchObject([{source:'south',turnId:'south turn',evidence:'south receipt'}]);
-  expect((await current())[0]?.citations?.map(c=>c.evidence)).toEqual(['north receipt','south receipt']);
+  expect((await current())[0]?.proofs?.map(c=>c.evidence).sort()).toEqual(['north receipt','south receipt']);
 });
 
 it('targets a correction by version, preserves its deadline and never revives an older value',async()=>{
@@ -405,9 +414,10 @@ it('preserves both writers across sixty concurrent dated imports',async()=>{
       })),'batch')));
     expect(results.map(r=>r.relationships)).toEqual([60,60]);
     const history=await ops.getEntityTimeline('Plan');
-    expect(history).toHaveLength(60);
+    expect(history).toHaveLength(120);
     expect(history.filter(v=>v.isActive)).toHaveLength(1);
-    expect(history.every(v=>v.sampleIds?.length===2)).toBe(true);
+    expect(history.every(v=>v.sampleIds?.length===1)).toBe(true);
+    expect((await current())[0]?.sampleIds?.sort()).toEqual(['source0','source1']);
   }finally{await other.close();}
 });
 
@@ -431,4 +441,81 @@ it('refuses to move a correction into another interval without changing history'
     })).rejects.toThrow(/overlap/i);
     expect(await ops.getEntityTimeline('Plan')).toEqual(before);
   }
+});
+
+it('R2-02 R2-19 checks endpoints in the append itself across a tail merge and interrupted retries',async()=>{
+  const other=await createClient();
+  const {vi}=await import('vitest');
+  const writer=createKnowledgeOperations(other);
+  try {
+    await ops.createEntity({...tail,text:'Alias'});
+    await ops.createRelationship(edge);
+    await ops.createRelationship({...edge,tailText:'Alias',fact:'middle',validAt:200});
+    const apply=db.query.bind(db);
+    const read=vi.spyOn(db,'roQuery');
+    const spy=vi.spyOn(db,'query').mockImplementationOnce(async (q,o)=>{
+      expect((await writer.mergeEntities(tail.text,tail.type,'Alias',tail.type)).deleted).toBe(true);
+      return apply(q,o);
+    });
+    await ops.createRelationship({...edge,fact:'last',validAt:300});
+    expect(read).not.toHaveBeenCalled();
+    expect(spy).toHaveBeenCalledTimes(1);
+    read.mockRestore();
+    spy.mockRestore();
+    expect(await ops.queryAtPointInTime(350)).toMatchObject([{fact:'last'}]);
+    await expect(writer.createRelationship({...edge,tailText:'Alias'})).rejects.toThrow(/endpoint/);
+    for (const after of [false,true]) {
+      const input={...edge,requestId:'interrupt'+after,validAt:400+Number(after)};
+      const fail=vi.spyOn(db,'query').mockImplementationOnce(async(q,o)=>{
+        if(after) await apply(q,o);
+        throw new Error('interrupted');
+      });
+      await expect(ops.createRelationship(input)).rejects.toThrow(/interrupted/);
+      fail.mockRestore();
+      await writer.createRelationship(input);
+    }
+    expect(await ops.getEntityTimeline(head.text)).toHaveLength(5);
+  } finally {await other.close();}
+});
+
+it('R2-03 R2-04 R2-06 R2-07 keeps independent proof within its own period',async()=>{
+  const verified={verification:'verified' as const,evidence:'receipt'};
+  await ops.createEntity({...head,text:'Alias'});
+  await ops.createRelationship({...edge,invalidAt:150,...verified,source:'early'});
+  await ops.createRelationship({...edge,headText:'Alias',validAt:125,source:'north'});
+  await ops.mergeEntities(head.text,head.type,'Alias',head.type);
+  await ops.createRelationship({...edge,validAt:Date.now()+100000,...verified,source:'future',sampleId:'tomorrow'});
+  expect(await current()).toMatchObject([{verification:'unverified',evidence:null,sampleIds:['note-1']}]);
+  expect(await ops.getRelationships({at:350,source:'early'})).toEqual([]);
+  await ops.createRelationship({...edge,validAt:125,...verified,source:'north',sampleId:'p2'});
+  expect(await ops.getRelationships({source:'p2'})).toMatchObject([{verification:'verified',evidence:'receipt'}]);
+});
+
+it('R2-05 R2-08 preserves old proof across restart and independent returns to blue',async()=>{
+  await db.query("MATCH (a:Entity {text:'Plan'}),(b:Entity {text:'Quartz'}) CREATE (a)-[:RELATES_TO {type:'USES',valid_at:10,fact:'blue',sampleIds:['archive']}]->(b)");
+  await ops.createRelationship({...edge,fact:'blue'});
+  await db.close();
+  db=await createClient();
+  ops=createKnowledgeOperations(db);
+  expect(await ops.getRelationships({source:'archive'})).toMatchObject([{fact:'blue'}]);
+  for (const fact of ['blue','green','blue']) await ops.createRelationship({...edge,fact,validAt:null});
+  expect(await current()).toMatchObject([{fact:'blue'}]);
+  expect(await ops.getRelationships({source:'archive'})).toEqual([]);
+  await expect(ops.createRelationship({...edge,correction:true,validAt:null})).rejects.toThrow(/replaces/);
+});
+
+it('R2-12 R2-13 validates each row before sending parameters',async()=>{
+  const input=[{...edge,type:''},{...edge,fact:'bad\0value'},edge];
+  const result=await ops.importEntitiesAndRelationships([{...head,text:'x\0y'},{...head,text:'fine'}],input,'batch');
+  expect(result.outcomes?.map(r=>[r.index,r.stored])).toEqual([[0,false],[1,true],[0,false],[1,false],[2,true]]);
+  expect(await current()).toHaveLength(1);
+});
+
+it('does not reuse proof from before a gap even if every assertion has the same wording', async () => {
+  await ops.createRelationship({ ...edge, verification: 'verified', evidence: 'old', source: 'old' });
+  await ops.createRelationship({ ...edge, validAt: 200, invalidAt: 250, source: 'bounded' });
+  await ops.createRelationship({ ...edge, validAt: 300, source: 'new' });
+  expect(await ops.queryAtPointInTime(275)).toEqual([]);
+  expect(await ops.getRelationships({ at: 350, source: 'old' })).toEqual([]);
+  expect(await ops.queryAtPointInTime(350)).toMatchObject([{ source: 'new', verification: 'unverified' }]);
 });

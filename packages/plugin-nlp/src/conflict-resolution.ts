@@ -3,19 +3,18 @@
  *
  * Detects when new facts contradict or supersede existing facts in the
  * knowledge graph. Uses LLM evaluation to determine if new information
- * invalidates prior information, then sets invalid_at on superseded edges.
+ * invalidates prior information, then sets expired_at on superseded edges.
  *
  * Based on the Graphiti temporal conflict resolution pattern:
  * 1. Before storing a new relationship, query for existing relationships
  *    between the same (or similar) entities.
  * 2. If candidates found, use LLM to evaluate contradiction.
- * 3. If contradiction detected, invalidate the old edge (set invalid_at).
+ * 3. If contradiction detected, invalidate the old edge (set expired_at).
  *
  * The bi-temporal schema already supports this:
  * - valid_at:   When the fact became true (set on creation)
- * - invalid_at: When the fact was superseded (set by conflict resolution)
+ * - expired_at: When the fact was superseded (set by conflict resolution)
  * - created_at: When the edge was inserted into the graph
- * - expired_at: When the edge record was logically deleted (admin action)
  */
 
 import { generateText, type LanguageModel } from 'ai';
@@ -158,7 +157,7 @@ async function evaluateContradiction(
  * Queries the knowledge graph for existing RELATES_TO edges between the same
  * entity pair (or with the same head entity and relationship type). If found,
  * uses LLM to evaluate contradiction. If contradiction detected, invalidates
- * the old edge by setting invalid_at.
+ * the old edge by setting expired_at.
  *
  * @param ops        - Knowledge graph operations instance
  * @param newRel     - The new relationship being stored
@@ -235,7 +234,7 @@ export async function checkAndResolveConflicts(
           candidate.headType,
           candidate.tailText,
           candidate.tailType,
-          candidate.relationType, candidate.headProject, candidate.tailProject, candidate.fact,
+          candidate.relationType, candidate.headProject, candidate.tailProject, candidate.fact, candidate.version,
         );
         if (!changed) continue;
         result.invalidated++;

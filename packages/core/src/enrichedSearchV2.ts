@@ -10,7 +10,7 @@
 
 import { createLogger, traced } from '@codegraph/logger';
 import type { GraphClient } from '@codegraph/graph';
-import { activeFact, createOperations } from '@codegraph/graph';
+import { createKnowledgeOperations, createOperations } from '@codegraph/graph';
 import {
   generateEmbedding,
   isEmbeddingAvailable,
@@ -514,24 +514,26 @@ async function getLinkedKnowledge(
       `UNWIND $ids AS targetId
        MATCH (e:Entity)-[r:ABOUT]->(t)
        WHERE t.id = targetId AND ($project IS NULL OR coalesce(e.scope,-1) IN [-1,$project])
-       OPTIONAL MATCH (e)-[rel:RELATES_TO]-(other)
-       WHERE ${activeFact('rel')} AND ($project IS NULL OR coalesce(other.scope,-1) IN [-1,$project])
        RETURN targetId, e.id AS id, CASE WHEN coalesce(e.scope,-1)=-1 THEN '' ELSE e.scope END AS project,
-              coalesce(rel.verification,'unknown') AS verification, coalesce(rel.origin,'unknown') AS origin, e.text AS entityText, e.type AS entityType,
-              r.confidence AS confidence, rel.fact AS fact
+              e.text AS entityText, e.type AS entityType, r.confidence AS confidence
        LIMIT 100`,
       { params: { ids, now: Date.now(), project: project ?? null }, timeout: ENRICHMENT_TIMEOUT_MS },
     );
 
+    const entityIds = [...new Set(rows.data.map(row => row.id).filter(Boolean))];
+    const facts = entityIds.length ? await createKnowledgeOperations(client).getRelationships({
+      entityIds, project, limit: Number.MAX_SAFE_INTEGER,
+    }) : [];
     for (const row of rows.data) {
       const existing = result.get(row.targetId) ?? [];
-      existing.push({
-        id: row.id, project: row.project, verification: row.verification, origin: row.origin,
-        entityText: row.entityText,
-        entityType: row.entityType,
-        confidence: row.confidence,
-        ...(row.fact != null ? { fact: row.fact } : {}),
-      });
+      const matches = facts.filter(f => f.headId === row.id || f.tailId === row.id);
+      for (const item of matches.length ? matches : [row]) {
+        existing.push({
+          id: row.id, project: row.project, verification: item.verification ?? 'unknown', origin: item.origin ?? 'unknown',
+          entityText: row.entityText, entityType: row.entityType, confidence: row.confidence,
+          ...(item.fact != null ? {fact: item.fact} : {}),
+        });
+      }
       result.set(row.targetId, existing);
     }
   } catch (error) {

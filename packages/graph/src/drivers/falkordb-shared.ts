@@ -175,10 +175,11 @@ export async function ensureSchemaImpl(
 
   // --- Range indexes (lookup by exact value) ---
   await safeIndex(`CREATE INDEX FOR (f:File) ON (f.filePath)`);
+  await safeIndex(`CREATE INDEX FOR (t:TypeRef) ON (t.id)`);
   for (const label of SYMBOL_LABELS) {
     await safeIndex(`CREATE INDEX FOR (n:${label}) ON (n.degree)`);
-    if (label === 'File') continue;
     await safeIndex(`CREATE INDEX FOR (n:${label}) ON (n.id)`);
+    if (label === 'File') continue;
     await safeIndex(`CREATE INDEX FOR (n:${label}) ON (n.projectId)`);
   }
   await safeIndex(`CREATE INDEX FOR (f:File) ON (f.projectId)`);
@@ -217,6 +218,7 @@ export async function ensureSchemaImpl(
   await graph.query("MATCH (e:Entity) WHERE e.scope IS NULL OR e.scope = '' SET e.scope = -1");
   for (const field of ['scope','text','type']) await safeIndex(`CREATE INDEX FOR (n:Entity) ON (n.${field})`);
   await safeIndex('CREATE INDEX FOR (n:Entity) ON (n.id)');
+  await safeIndex('CREATE INDEX FOR ()-[r:RELATES_TO]-() ON (r.retry)');
   type Constraint = { label: string; type: string; properties: string[]; status: string };
   const constraints = async (): Promise<Constraint[]> =>
     (await graph.query<Constraint>('CALL db.constraints()')).data?.filter(

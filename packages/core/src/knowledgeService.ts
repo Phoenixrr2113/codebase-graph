@@ -163,7 +163,7 @@ class KnowledgeServiceImpl {
   /**
    * Store a relationship between two entities.
    * Entities are referenced by text+type and must exist.
-   * Deduplicates existing relationships.
+   * Appends a separate assertion unless an explicit retry identity matches.
    */
   async storeRelationship(
     headText: string,

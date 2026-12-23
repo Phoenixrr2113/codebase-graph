@@ -70,7 +70,7 @@ export interface ExtractAndStoreConfig {
 
   /** Enable temporal conflict resolution. When true, before storing new relationships,
    *  checks for existing relationships between the same entities and uses LLM to
-   *  detect contradictions. Superseded edges get invalid_at set. Default: false. */
+   *  detect contradictions. Superseded records are marked expired. Default: false. */
   conflictResolution?: boolean;
 
   /**
@@ -646,11 +646,16 @@ export async function ingestConversation(
   if (config.turns) {
     const ids = new Set<string>();
     chunkResult.episodes = config.turns.map((turn,index) => {
-      const timestamp = turn.time ?? turn.timestamp;
-      if (!turn.id?.trim() || ids.has(turn.id) || !turn.text?.trim() ||
-        (timestamp !== undefined && !Number.isFinite(knowledgeTime(timestamp)))) throw new Error('Invalid turn id, text or time');
-      ids.add(turn.id);
-      return { index, id: turn.id, text: turn.text, speaker: turn.speaker, timestamp };
+      try {
+        const timestamp = turn.time ?? turn.timestamp;
+        if (!turn.id?.trim() || ids.has(turn.id) || !turn.text?.trim() ||
+          (timestamp !== undefined && !Number.isFinite(knowledgeTime(timestamp)))) throw new Error('Invalid turn id, text or time');
+        if ([turn.id, turn.text, turn.speaker].some(s => s?.includes('\0'))) throw new Error('NUL in turn');
+        ids.add(turn.id);
+        return { index, id: turn.id, text: turn.text, speaker: turn.speaker, timestamp };
+      } catch (error) {
+        throw new Error('Turn ' + (index + 1) + ': ' + String(error));
+      }
     });
     chunkResult.speakers = [...new Set(config.turns.flatMap(t => t.speaker ? [t.speaker] : []))];
     chunkResult.speakerCount = chunkResult.speakers.length;
