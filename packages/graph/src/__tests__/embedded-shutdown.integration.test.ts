@@ -68,7 +68,7 @@ describeIfAvailable('embedded server shutdown', () => {
     for (const task of cleanup.splice(0)) await task();
   });
 
-  it('stops the embedded server when the owning process is terminated', async () => {
+  it.each(['SIGTERM', 'SIGINT'] as const)('stops the embedded server on %s', async (signal) => {
     const dataDir = await mkdtemp(join(tmpdir(), 'cg-shutdown-'));
     const script = join(dataDir, 'holder.mts');
 
@@ -120,7 +120,7 @@ describeIfAvailable('embedded server shutdown', () => {
     serverPids = serverPidsOf(child.pid!);
     expect(serverPids.length, 'no embedded server was spawned to begin with').toBeGreaterThan(0);
 
-    child.kill('SIGTERM');
+    child.kill(signal);
     await new Promise<void>((r) => child.on('exit', () => r()));
 
     const reaped = await waitFor(() => serverPids.every((pid) => !isAlive(pid)), 30_000);

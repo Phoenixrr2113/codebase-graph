@@ -11,7 +11,9 @@
  */
 
 import { createHash } from 'node:crypto';
-import { statSync } from 'node:fs';
+import {
+  chmodSync, copyFileSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -38,11 +40,16 @@ const embeddedPlatformPackages: Readonly<Record<string, string>> = {
 };
 const runtimeRequire = createRequire(import.meta.url);
 
+interface BinaryPaths {
+  redisServerPath: string;
+  modulePath: string;
+}
+
 export function resolveEmbeddedBinaryPaths(
   platform: NodeJS.Platform = process.platform,
   architecture: string = process.arch,
   resolvePackage: (specifier: string) => string = (specifier) => runtimeRequire.resolve(specifier),
-): { redisServerPath: string; modulePath: string } | undefined {
+): BinaryPaths | undefined {
   const packageName = embeddedPlatformPackages[`${platform}-${architecture}`];
   if (!packageName) return undefined;
 
@@ -51,6 +58,52 @@ export function resolveEmbeddedBinaryPaths(
     redisServerPath: resolve(packageDirectory, 'bin', 'redis-server'),
     modulePath: resolve(packageDirectory, 'bin', 'falkordb.so'),
   };
+}
+
+const coreFoundation = '/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation';
+
+function stageBinary(source: string, target: string): void {
+  if (statSync(source).mode & 0o100) {
+    symlinkSync(source, target);
+  } else {
+    // Some installers drop execute bits. Never chmod the shared installation.
+    copyFileSync(source, target);
+    chmodSync(target, 0o700);
+  }
+}
+
+export function prepareEmbeddedLauncher(
+  binaries: BinaryPaths | undefined,
+  platform: NodeJS.Platform = process.platform,
+  architecture: string = process.arch,
+  inserted = process.env['DYLD_INSERT_LIBRARIES'],
+): { paths: BinaryPaths; cleanup: () => void } | undefined {
+  if (!binaries || platform !== 'darwin' || architecture !== 'arm64') return undefined;
+
+  // falkordblite writes loadmodule unquoted. Keep both install paths out of
+  // Redis config and shell source, even when the installation contains quotes.
+  const dir = mkdtempSync('/tmp/codegraph-redis-');
+  const cleanup = (): void => rmSync(dir, { recursive: true, force: true });
+  try {
+    const modulePath = join(dir, 'falkordb.so');
+    const redisServerPath = join(dir, 'launch');
+    stageBinary(binaries.modulePath, modulePath);
+    stageBinary(binaries.redisServerPath, join(dir, 'redis-server'));
+
+    // macOS strips DYLD_* on entry to /bin/sh. Restore the caller's value
+    // inside the private script, then exec so the lease still tracks Redis.
+    const libraries = inserted ? `${coreFoundation}:${inserted}` : coreFoundation;
+    writeFileSync(redisServerPath, [
+      '#!/bin/sh',
+      `export DYLD_INSERT_LIBRARIES='${libraries.replaceAll("'", "'\\''")}'`,
+      `exec ${dir}/redis-server "$@"`,
+      '',
+    ].join('\n'), { mode: 0o700 });
+    return { paths: { redisServerPath, modulePath }, cleanup };
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
 }
 
 /**
@@ -295,16 +348,20 @@ export class FalkorDBLiteDriver implements DatabaseDriver {
       // client disconnects.
       const signalListenersBeforeOpen = captureSignalListeners();
       try {
-        const ownerDb = await FalkorDBLite.open({
-          path: dataPath,
-          timeout: startupTimeout,
-          additionalConfig: {
-            pidfile: join(dataPath, EMBEDDED_REDIS_PID_FILENAME),
-          },
-          ...(binaryPaths ?? {}),
-        });
-        this.db = ownerDb;
-        await ownership.publish(ownerDb.socketPath);
+        const launcher = prepareEmbeddedLauncher(binaryPaths);
+        try {
+          this.db = await FalkorDBLite.open({
+            path: dataPath,
+            timeout: startupTimeout,
+            additionalConfig: {
+              pidfile: join(dataPath, EMBEDDED_REDIS_PID_FILENAME),
+            },
+            ...(launcher?.paths ?? binaryPaths),
+          });
+        } finally {
+          launcher?.cleanup();
+        }
+        await ownership.publish(this.db.socketPath);
       } catch (error) {
         if (this.db) {
           try {

@@ -396,6 +396,18 @@ async function detectDefaultDriver(): Promise<'falkordb' | 'falkordblite'> {
   }
 }
 
+// Redis logs the actual dyld error after its startup banner. Preserve continuation
+// lines such as the list of paths searched for a missing library.
+export function embeddedConnectionMessage(
+  message: string,
+  platform: NodeJS.Platform = process.platform,
+  architecture: string = process.arch,
+): string {
+  if (platform !== 'darwin' || architecture !== 'arm64') return message;
+  const cause = message.split('falkordb.so failed to load: ')[1]?.split(/\n.*# Can't load module/)[0];
+  return cause ? `FalkorDB module failed to load: ${cause.trim()}` : message;
+}
+
 /**
  * A startup timeout and a missing package both surface as a connect failure,
  * and they need opposite advice. Suggesting an install to someone whose only
@@ -403,6 +415,10 @@ async function detectDefaultDriver(): Promise<'falkordb' | 'falkordblite'> {
  */
 export function embeddedConnectionHint(message: string): string {
   if (message.includes('Embedded database path')) return '';
+  if (message.startsWith('FalkorDB module failed to load:')) {
+    return '\nHint: Verify the Apple silicon runtime libraries (brew install libomp openssl@3) ' +
+      'or use external FalkorDB with CODEGRAPH_DRIVER=falkordb.';
+  }
   if (/did not become ready/i.test(message)) {
     return (
       '\nHint: the embedded database ran out of startup time. A large graph takes ' +
@@ -465,11 +481,12 @@ export async function createClient(config?: FalkorConfig | GraphConfig): Promise
       : { driver: driverType, dataPath: null, ownerState: 'attached' };
     return new GraphClientImpl(driver, graphName, storage);
   } catch (error) {
-    const msg = toErrorMessage(error);
+    let msg = toErrorMessage(error);
     let hint = '';
     if (driverType === 'falkordb') {
       hint = '\nHint: Is FalkorDB running? Try: docker compose up -d falkordb';
     } else if (driverType === 'falkordblite') {
+      msg = embeddedConnectionMessage(msg);
       hint = embeddedConnectionHint(msg);
     }
     throw new GraphClientError(

@@ -9,7 +9,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { resolveStartupTimeout } from '../drivers/falkordblite';
-import { embeddedConnectionHint } from '../client';
+import { embeddedConnectionHint, embeddedConnectionMessage } from '../client';
 
 describe('resolveStartupTimeout', () => {
   const noSnapshot = (): number | undefined => undefined;
@@ -61,6 +61,19 @@ describe('embeddedConnectionHint', () => {
     const hint = embeddedConnectionHint('redis-server did not become ready within 10000ms');
     expect(hint).toContain('CODEGRAPH_DB_STARTUP_TIMEOUT_MS');
     expect(hint).not.toContain('pnpm add falkordblite');
+  });
+
+  it('surfaces the Apple silicon loader diagnostic and gives a usable fallback', () => {
+    const cause = "dlopen(...): symbol not found in flat namespace '_CFRelease'";
+    const log = [
+      'redis-server exited with code 1 before becoming ready.',
+      `# Module /tmp/falkordb.so failed to load: ${cause}`,
+      "# Can't load module from /tmp/falkordb.so: server aborting",
+    ].join('\n');
+    const message = embeddedConnectionMessage(log, 'darwin', 'arm64');
+    expect(message).toBe(`FalkorDB module failed to load: ${cause}`);
+    expect(embeddedConnectionHint(message)).toContain('CODEGRAPH_DRIVER=falkordb');
+    expect(embeddedConnectionMessage(log, 'linux', 'x64')).toBe(log);
   });
 
   it('still suggests installing when the package is the problem', () => {
