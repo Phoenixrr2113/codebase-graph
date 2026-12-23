@@ -23,6 +23,7 @@ const logger = createLogger({ namespace: 'graph:knowledge-operations' });
 
 export function deriveEntityId(text: string, type: string, project = ''): string {
   if (project) return `ScopedEntity:${JSON.stringify([project, type, text])}`;
+  if (type.includes(':') || text.includes(':')) return `SharedEntity:${JSON.stringify([type, text])}`;
   return `Entity:${type}:${text}`;
 }
 
@@ -153,6 +154,7 @@ export interface FactSearchResult extends TemporalQueryResult { score: number }
 export interface TimelineEntry extends TemporalQueryResult { isActive: boolean }
 
 export interface EntityFilter {
+  exactProject?: boolean;
   project?: string | undefined;
   type?: string | undefined;
   textContains?: string | undefined;
@@ -289,7 +291,7 @@ export interface KnowledgeOperations {
   ): Promise<ImportResult>;
 
   // --- Temporal Memory ---
-  touchEntity(text: string, type: string, project?: string): Promise<boolean>;
+  touchEntity(text: string, type: string, project?: string, ids?: string[]): Promise<boolean>;
   decayRelevance(config?: Partial<DecayConfig>): Promise<{ decayed: number }>;
   pruneOldEntities(threshold?: number): Promise<{ pruned: number }>;
   getMemoryStats(): Promise<MemoryStats>;
@@ -498,6 +500,7 @@ const KG_CYPHER = {
   TOUCH_ENTITY: `
     MATCH (n:Entity)
     WHERE n.text = $text AND n.type = $type AND ($project IS NULL OR coalesce(n.scope,-1) IN [-1, $project])
+      AND ($ids IS NULL OR n.id IN $ids)
     SET n.lastAccessedAt = $now,
         n.accessCount = n.accessCount + 1,
         n.relevanceScore = CASE
@@ -563,58 +566,59 @@ const KG_CYPHER = {
 // Implementation
 // ============================================================================
 
+// Reuse the single upsert, retaining each input row through legacy scope repair.
+const BATCH_ENTITIES = 'UNWIND $batch AS row ' + KG_CYPHER.UPSERT_ENTITY
+  .replace('WITH count(legacy)', 'WITH row, count(legacy)')
+  .replace('RETURN n.id', 'RETURN row.index AS index, n.id')
+  .replace(/\$(\w+)/g,'row.$1');
+
 class KnowledgeOperationsImpl implements KnowledgeOperations {
   constructor(private readonly client: GraphClient) {}
 
   // --- Entity CRUD ---
 
+  private async vectorDimension(field: 'embedding' | 'fact_embedding'): Promise<number | undefined> {
+    const label = field === 'embedding' ? 'Entity' : 'RELATES_TO';
+    const indexes = await this.client.roQuery<{options: Record<string,{dimension?:number}>}>(
+      'CALL db.indexes() YIELD label, options WHERE label=$label RETURN options', {params:{label}});
+    return indexes.data.find(row => row.options?.[field]?.dimension)?.options[field]?.dimension;
+  }
+
+  private async validateVector(vector: number[], field: 'embedding' | 'fact_embedding'): Promise<void> {
+    const dim = await this.vectorDimension(field);
+    if (!Array.isArray(vector) || !vector.length || !vector.every(Number.isFinite) || (dim && dim !== vector.length)) {
+      throw new Error(`Invalid ${field === 'embedding' ? 'entity' : 'fact'} vector size or values, expected ${dim ?? 'finite numbers'}`);
+    }
+  }
+
+  private entityParams(entity: KnowledgeEntity): QueryParams {
+    const {text,type,project} = entity;
+    const id = entity.id ?? deriveEntityId(text,type,project);
+    if (!text || !type || !id) throw new Error('Entity id, text and type must be nonempty');
+    for (const [field,value] of Object.entries({text,type,project:project ?? '',id})) {
+      if (typeof value !== 'string' || Buffer.byteLength(value) > 4096 || value.includes('\0'))
+        throw new Error(`Entity ${field} must be a string without NUL and at most 4096 UTF-8 bytes`);
+    }
+    return {id,text,type,scope:project || -1, confidence:entity.confidence ?? 1, now:Date.now(),
+      sampleId:entity.sampleId ?? 'unknown', ...trust(entity), properties:JSON.stringify(entity.properties ?? {})};
+  }
+
   @trace()
   async createEntity(entity: KnowledgeEntity): Promise<string> {
-    const now = Date.now();
-    const id = entity.id ?? deriveEntityId(entity.text, entity.type, entity.project);
-    const scope = entity.project || -1;
-    if (!entity.text || !entity.type || !id) throw new Error('Entity id, text and type must be nonempty');
-
+    const params = this.entityParams(entity);
+    if (entity.embedding) await this.validateVector(entity.embedding,'embedding');
     if (entity.id) {
       const conflict = await this.client.roQuery(
         `MATCH (e:Entity {id:$id}) WHERE e.text<>$text OR e.type<>$type OR coalesce(e.scope,-1)<>$scope RETURN e.id LIMIT 1`,
-        { params: { id, text: entity.text, type: entity.type, scope } });
+        { params });
       if (conflict.data.length) throw new Error('Entity id is already assigned to another key');
     }
-    // Atomic upsert via MERGE (QUAL.2 — eliminates check-then-insert race)
-    const result = await this.client.query<{ id: string }>(
-      KG_CYPHER.UPSERT_ENTITY,
-      {
-        params: {
-          id,
-          text: entity.text,
-          type: entity.type,
-          confidence: entity.confidence ?? 1.0,
-          now,
-          scope, sampleId: entity.sampleId ?? 'unknown', ...trust(entity),
-          properties: entity.properties ? JSON.stringify(entity.properties) : '{}',
-        } as QueryParams,
-      }
-    );
-
-    const entityId = result.data[0]?.id;
-    if (!entityId) throw new Error('Entity id is already assigned to another key');
-
-    // Set embedding separately (vecf32() can't be used inside MERGE ON CREATE SET)
-    if (entity.embedding) {
-      await this.client.query(
-        KG_CYPHER.UPSERT_ENTITY_EMBEDDING,
-        {
-          params: {
-            text: entity.text,
-            type: entity.type,
-            scope, embedding: entity.embedding,
-          } as QueryParams,
-        }
-      );
-    }
-
-    return entityId;
+    const result = await this.client.query<{id:string}>(KG_CYPHER.UPSERT_ENTITY,{params});
+    const id = result.data[0]?.id;
+    if (!id) throw new Error('Entity id is already assigned to another key');
+    if (entity.embedding) await this.client.query(KG_CYPHER.UPSERT_ENTITY_EMBEDDING,
+      {params:{...params,embedding:entity.embedding}});
+    return id;
   }
 
   @trace()
@@ -627,7 +631,7 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
     const params: QueryParams = { limit: q.limit ?? 50 };
     if (q.type) { conditions.push('n.type=$type'); params.type = q.type; }
     if (q.textContains) { conditions.push('n.text CONTAINS $text'); params.text = q.textContains; }
-    if (q.project !== undefined) { conditions.push("coalesce(n.scope,-1) IN [-1, $project]"); params.project = q.project; }
+    if (q.project !== undefined) { conditions.push(q.exactProject ? 'coalesce(n.scope,-1)=$project' : 'coalesce(n.scope,-1) IN [-1, $project]'); params.project = q.project || -1; }
     if (q.source) { conditions.push(`any(s IN ${sources('n.sampleIds')} WHERE s STARTS WITH $source)`); params.source = q.source; }
     if (q.minRelevance !== undefined) { conditions.push('n.relevanceScore >= $min'); params.min = q.minRelevance; }
     if (q.since !== undefined) { conditions.push('n.lastAccessedAt >= $since'); params.since = q.since; }
@@ -663,15 +667,7 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
     const now = Date.now();
     const validAt = rel.validAt === undefined ? now : rel.validAt;
     const vector = rel.factEmbedding ?? null;
-    if (vector) {
-      const indexes = await this.client.roQuery<{options: {fact_embedding?: {dimension: number}}}>(
-        "CALL db.indexes() YIELD label, options WHERE label='RELATES_TO' RETURN options",
-      );
-      const dim = indexes.data.find(row => row.options?.fact_embedding)?.options.fact_embedding?.dimension;
-      if (!vector.length || !vector.every(Number.isFinite) || (dim && dim !== vector.length)) {
-        throw new Error(`Invalid fact vector size or values, expected ${dim ?? 'finite numbers'}`);
-      }
-    }
+    if (vector) await this.validateVector(vector,'fact_embedding');
     const forgetAfter = rel.forgetAfter == null ? null : Date.parse(rel.forgetAfter);
     if ([validAt, rel.invalidAt, forgetAfter].some(v => v != null && !Number.isSafeInteger(v))) throw new Error('Invalid fact date');
     if (validAt != null && rel.invalidAt != null && rel.invalidAt < validAt) throw new Error('Invalid validity interval');
@@ -779,15 +775,50 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
     const outcomes: NonNullable<ImportResult['outcomes']> = [];
     let nodes = 0;
     let edges = 0;
-    for (const [index, entity] of entities.entries()) {
+    const batch: QueryParams[] = [];
+    const seen = new Set<string>();
+    const storeOne = async (index: number): Promise<void> => {
+      const entity = entities[index]!;
       try {
-        const id = await this.createEntity({ ...entity, sampleId: entity.sampleId ?? sampleId });
-        outcomes.push({ kind: 'entity', index, stored: true, id });
+        const id = await this.createEntity({...entity,sampleId:entity.sampleId ?? sampleId});
+        outcomes.push({ kind:'entity',index,stored:true,id });
         nodes++;
       } catch (error) {
-        outcomes.push({ kind: 'entity', index, stored: false, error: toErrorMessage(error) });
+        outcomes.push({ kind:'entity',index,stored:false,error:toErrorMessage(error) });
+      }
+    };
+    const flush = async (): Promise<void> => {
+      if (!batch.length) return;
+      try {
+        const result = await this.client.query<{index:number;id:string}>(BATCH_ENTITIES,{params:{batch}});
+        if (result.data.length !== batch.length) throw new Error('Incomplete entity batch');
+        for (const {index,id} of result.data) outcomes.push({kind:'entity',index,id,stored:true});
+        nodes += batch.length;
+      } catch (error) {
+        logger.warn(`Retrying individual entities: ${toErrorMessage(error)}`);
+        for (const row of batch) await storeOne(Number(row.index));
+      }
+      batch.length = 0;
+      seen.clear();
+    };
+    for (const [index,entity] of entities.entries()) {
+      if (entity.id || entity.embedding) {
+        await flush();
+        await storeOne(index);
+        continue;
+      }
+      try {
+        const params = this.entityParams({...entity,sampleId:entity.sampleId ?? sampleId});
+        const key = String(params.id);
+        if (batch.length >= 500 || seen.has(key)) await flush();
+        seen.add(key);
+        batch.push({...params,index});
+      } catch (error) {
+        outcomes.push({kind:'entity',index,stored:false,error:toErrorMessage(error)});
       }
     }
+    await flush();
+    outcomes.sort((a,b)=>a.index-b.index);
     for (const [index, rel] of relationships.entries()) {
       try {
         await this.createRelationship({ ...rel, sampleId: rel.sampleId ?? sampleId });
@@ -803,11 +834,11 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
   // --- Temporal Memory ---
 
   @trace()
-  async touchEntity(text: string, type: string, project?: string): Promise<boolean> {
+  async touchEntity(text: string, type: string, project?: string, ids?: string[]): Promise<boolean> {
     const now = Date.now();
     const result = await this.client.query<{ id: string }>(
       KG_CYPHER.TOUCH_ENTITY,
-      { params: { text, type, now, project: project ?? null } }
+      { params: { text, type, now, project: project ?? null, ids: ids ?? null } }
     );
     return result.data.length > 0;
   }
@@ -871,7 +902,7 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
 
   @trace()
   async getEntitiesBySpeaker(speakerText: string, limit = 50, filter: RelationshipFilter = {}): Promise<SpeakerMention[]> {
-    const mentions = await this.getRelationships({ ...filter, entityText: speakerText, direction: 'outgoing', relationType: 'SAID', limit });
+    const mentions = await this.getRelationships({ ...filter, entityText: speakerText, entityType:'Person', direction: 'outgoing', relationType: 'SAID', limit });
     if (!mentions.length) return [];
     const result = await this.client.roQuery<EntitySearchResult>(`MATCH (n:Entity) WHERE n.id IN $ids RETURN ${ENTITY_FIELDS}`,
       { params: { ids: mentions.map(m => m.tailId) } });
@@ -916,6 +947,7 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
   }
 
   async searchEntitiesByVector(embedding: number[], limit = 10, filter?: EntityFilter): Promise<EntitySearchResult[]> {
+    if (!filter && !await this.vectorDimension('embedding')) return [];
     return this.findEntities({ ...filter, limit }, embedding);
   }
 

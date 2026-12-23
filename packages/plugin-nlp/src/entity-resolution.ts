@@ -332,7 +332,8 @@ export async function resolveEntities(
   };
 
   // Step 1: Load all entities
-  const allEntities = await kgOps.searchEntities({ limit: entityLimit, project: config.project, source: config.sampleIdFilter });
+  const allEntities = await kgOps.searchEntities({ limit: entityLimit, project: config.project,
+    exactProject: config.project !== undefined, source: config.sampleIdFilter });
   result.total = allEntities.length;
 
   if (allEntities.length < 2) {

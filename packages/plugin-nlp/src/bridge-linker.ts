@@ -356,7 +356,7 @@ export async function linkEntitiesToCode(
   // field is omitted entirely (legacy callers — query-time defaults to 1.0).
   for (let i = 0; i < pending.length; i++) {
     const { entity, match } = pending[i]!;
-    const targetKey = match.symbol.id ? 'id' : CODE_NODE_LABELS[match.symbol.label] ?? 'name';
+    const targetKey = CODE_NODE_LABELS[match.symbol.label] ?? 'name';
     const crossEncoderScore = documentContext
       ? scores?.[i] ?? 1.0
       : undefined;
@@ -366,7 +366,7 @@ export async function linkEntitiesToCode(
       entityType: entity.type,
       targetLabel: match.symbol.label,
       targetKey,
-      project: entity.project, targetValue: match.symbol.id ?? match.symbol.name,
+      project: entity.project, targetValue: match.symbol.name,
       confidence: match.confidence,
       method: 'exact_match',
       ...(crossEncoderScore !== undefined ? { crossEncoderScore } : {}),
@@ -380,7 +380,7 @@ export async function linkEntitiesToCode(
           entityText: entity.text,
           entityType: entity.type,
           targetLabel: match.symbol.label,
-          project: entity.project, targetValue: match.symbol.id ?? match.symbol.name,
+          project: entity.project, targetValue: match.symbol.name,
           confidence: match.confidence,
         });
         logger.debug(

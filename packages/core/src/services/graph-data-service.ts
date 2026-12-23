@@ -223,12 +223,12 @@ export async function getEntityWithConnectionsImpl(
   }>(`
     MATCH (n)
     WHERE n.id = $id
-       OR ('Commit:' + n.hash) = $id
+       OR (n.id IS NULL AND (('Commit:' + n.hash) = $id
        OR ('MarkdownDocument:' + n.path) = $id
        OR ('Section:' + n.filePath + ':' + toString(n.startLine)) = $id
        OR ('CodeBlock:' + n.filePath + ':' + toString(n.startLine)) = $id
        OR ('Link:' + n.filePath + ':' + toString(n.line) + ':' + n.target) = $id
-       OR (coalesce(n.scope,-1)=-1 AND ('Entity:' + n.type + ':' + n.text) = $id)
+       OR (coalesce(n.scope,-1)=-1 AND ('Entity:' + n.type + ':' + n.text) = $id)))
     WITH collect(n) AS matches WHERE size(matches)=1
     WITH matches[0] AS n
     OPTIONAL MATCH (inNode)-[inEdge]->(n)
@@ -259,7 +259,7 @@ export async function getEntityWithConnectionsImpl(
 
   for (const row of result.data) {
     if (row.inEdge && row.inType && row.inNode) {
-      const edgeId = `${row.inType}:in:${JSON.stringify(row.inNode)}`;
+      const edgeId = `${row.inType}:in:${row.inEdge['id']}`;
       if (!seenEdges.has(edgeId)) {
         seenEdges.add(edgeId);
         incomingEdges.push({
@@ -273,7 +273,7 @@ export async function getEntityWithConnectionsImpl(
     }
 
     if (row.outEdge && row.outType && row.outNode) {
-      const edgeId = `${row.outType}:out:${JSON.stringify(row.outNode)}`;
+      const edgeId = `${row.outType}:out:${row.outEdge['id']}`;
       if (!seenEdges.has(edgeId)) {
         seenEdges.add(edgeId);
         outgoingEdges.push({
@@ -431,12 +431,12 @@ export async function getNeighborsImpl(
   }
 
   const centerMatch = `center.id = $id
-    OR ('Commit:' + center.hash) = $id
+    OR (center.id IS NULL AND (('Commit:' + center.hash) = $id
     OR ('MarkdownDocument:' + center.path) = $id
     OR ('Section:' + center.filePath + ':' + toString(center.startLine)) = $id
     OR ('CodeBlock:' + center.filePath + ':' + toString(center.startLine)) = $id
     OR ('Link:' + center.filePath + ':' + toString(center.line) + ':' + center.target) = $id
-    OR (coalesce(center.scope,-1)=-1 AND ('Entity:' + center.type + ':' + center.text) = $id)`;
+    OR (coalesce(center.scope,-1)=-1 AND ('Entity:' + center.type + ':' + center.text) = $id)))`;
   const queryParams: Record<string, string | number | boolean | null | Array<unknown>> = { limit: depth * 50 };
   if (safeEdgeTypes && safeEdgeTypes.length > 0) {
     queryParams.edgeTypes = safeEdgeTypes;
@@ -449,6 +449,8 @@ export async function getNeighborsImpl(
     neighborLabels: string[];
     r: Record<string, unknown>;
     rType: string;
+    incoming: boolean;
+    edgeId: number;
   }>(`
     MATCH (center)
     WHERE ${centerMatch}
@@ -456,7 +458,7 @@ export async function getNeighborsImpl(
     WITH matches[0] AS center
     MATCH ${cypherMatch}
     WHERE (neighbor.filePath IS NOT NULL OR neighbor.name IS NOT NULL OR neighbor.text IS NOT NULL) ${edgeTypeFilter}
-    RETURN DISTINCT neighbor, ${dialect.labelsExpr('neighbor')} as neighborLabels, r, ${dialect.typeExpr('r')} as rType
+    RETURN DISTINCT neighbor, ${dialect.labelsExpr('neighbor')} as neighborLabels, r, ${dialect.typeExpr('r')} as rType, id(r) AS edgeId, endNode(r)=center AS incoming
     LIMIT $limit
   `, { params: queryParams });
 
@@ -481,13 +483,13 @@ export async function getNeighborsImpl(
       } as GraphNode);
     }
 
-    const edgeId = `${row.rType}:${id}:${nodeId}`;
+    const edgeId = `${row.rType}:${row.edgeId}`;
     if (!seenEdges.has(edgeId)) {
       seenEdges.add(edgeId);
       edges.push({
         id: edgeId,
-        source: direction === 'in' ? nodeId : id,
-        target: direction === 'in' ? id : nodeId,
+        source: row.incoming ? nodeId : id,
+        target: row.incoming ? id : nodeId,
         label: row.rType as EdgeLabel,
         data: projectDashboardProperties(row.r) as unknown as GraphEdge['data'],
       } as GraphEdge);

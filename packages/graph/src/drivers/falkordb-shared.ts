@@ -243,7 +243,15 @@ export async function ensureSchemaImpl(
     }
   }
   if ((await constraints()).some(row => matches(row, ['text', 'type']))) {
-    await graph.constraintDrop(ConstraintType.UNIQUE, EntityType.NODE, 'Entity', 'text', 'type');
+    try {
+      await graph.constraintDrop(ConstraintType.UNIQUE, EntityType.NODE, 'Entity', 'text', 'type');
+    } catch (error) {
+      if (!/no such constraint/i.test(String(error))) throw error;
+      const current = await constraints();
+      if (current.some(row => matches(row, ['text','type'])) ||
+          ![['text','type','scope'],['id']].every(key =>
+            current.some(row => matches(row, key) && row.status === 'OPERATIONAL'))) throw error;
+    }
   }
 
   // --- Vector indexes (HNSW for embedding similarity search) ---

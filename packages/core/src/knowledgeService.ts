@@ -261,11 +261,6 @@ class KnowledgeServiceImpl {
   ): Promise<KnowledgeRecallResult> {
     const ops = await getKnowledgeOps();
 
-    // Touch the entity to refresh relevance (it's being accessed)
-    if (options?.type) {
-      await ops.touchEntity(text, options.type, options.project);
-    }
-
     const relQuery: Parameters<typeof ops.getRelationships>[0] = {
       ...options, entityText: text,
       limit: options?.limit ?? 50,
@@ -275,6 +270,16 @@ class KnowledgeServiceImpl {
     if (options?.includeHistory) relQuery.includeInvalidated = true;
     if (options?.includeExpired) relQuery.includeExpired = true;
     const rels = await ops.getRelationships(relQuery);
+    if (options?.type) {
+      const {type,project} = options;
+      const filtered = project !== undefined || options.source || options.at !== undefined ||
+        options.direction || options.relationType || options.limit !== undefined || options.textContains;
+      const ids = rels.flatMap(r => [
+        r.headText === text && r.headType === type && r.headId,
+        r.tailText === text && r.tailType === type && r.tailId,
+      ]).filter((id): id is string => !!id);
+      if (ids.length || !filtered) await ops.touchEntity(text,type,project,ids.length ? ids : undefined);
+    }
 
     return {
       entity: text,
