@@ -20,6 +20,8 @@ The npm bundle includes Cheerio. Keep the [domutils compatibility patch](patches
 
 CI runs on pushes and pull requests as configured in the workflows. This repository has no unattended business jobs. A product change does not authorize publication of a package, a change to user data or an external service commitment. The maintainer decides releases and changes to compatibility guarantees.
 
+The [release workflow](.github/workflows/release.yml) waits up to about 15 minutes for npm to list a version. On a publish job rerun, skip publication only if the exact version matches the verified artifact. Stop on a mismatch, repeat registry verification and checksum generation on success, and preserve an existing GitHub release.
+
 ## Knowledge integrity
 
 Keep shared knowledge available across projects. Project filters narrow reads and provide no access control. Preserve IDs, assertion history, turn evidence and verification separately from confidence. Commit entity proof and vector together. Refuse ambiguous writes and report per-row failures. Return one assertion’s version and attribution together and identify each supporting proof. Retry conflicting forget and correction writes once. Rebuild code links by stable identity and report unresolved targets. Attribute Git introductions only from declaration evidence. Test on disposable storage, including old keys, concurrent facts and interrupted rebuilds.
