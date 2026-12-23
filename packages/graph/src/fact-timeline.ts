@@ -73,27 +73,13 @@ export function resolveFacts(
     if (at < stop && matches(row, filter.source)) support.push(row);
     nextStart = row.effectiveAt;
   }
-  const primary = support.find((r) => r.verification === 'verified' && r.evidence) ?? support[0];
+  const primary = support[0];
   if (!primary) return [];
-  return [
-    {
-      ...winner,
-      source: primary.source,
-      turnId: primary.turnId,
-      origin: primary.origin ?? 'unknown',
-      verification:
-        primary.verification === 'verified' && !primary.evidence ? 'unverified' : (primary.verification ?? 'unknown'),
-      evidence: primary.evidence ?? null,
-      sampleIds: [...new Set(support.flatMap((r) => r.sampleIds ?? []))],
-      turns: support.flatMap((r) => (r.turnId ? [{ source: r.source ?? '', turnId: r.turnId, time: r.validAt }] : [])),
-      proofs: support.map((r) => ({
-        version: r.version,
-        source: r.source ?? null,
-        sampleIds: r.sampleIds ?? [],
-        evidence: r.evidence ?? null,
-        endpoints: r.endpoints,
-        turnId: r.turnId ?? null,
-      })),
-    },
-  ];
+  return [{
+    ...primary,
+    turns: support.flatMap(r => r.turnId ? [{ source:r.source ?? '', turnId:r.turnId, time:r.validAt }] : []),
+    proofs: support.map(r => ({
+      ...r, source:r.source ?? null, sampleIds:r.sampleIds ?? [], evidence:r.evidence ?? null, turnId:r.turnId ?? null,
+    })),
+  }];
 }

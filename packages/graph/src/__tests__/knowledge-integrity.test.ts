@@ -231,7 +231,7 @@ it('orders backfills, replay, correction and concurrent evidence without overlap
   await ops.createRelationship({ ...dated(300), validAt: 500 });
   const results = await current();
   expect(results).toMatchObject([{ fact: '400' }]);
-  expect(results[0]?.sampleIds).toHaveLength(10);
+  expect(results[0]?.proofs?.flatMap(r=>r.sampleIds)).toHaveLength(10);
 });
 
 it('rejects collisions, unqualified endpoints and wrong vectors without adding edges', async () => {
@@ -419,7 +419,7 @@ it('preserves both writers across sixty concurrent dated imports',async()=>{
     expect(history).toHaveLength(120);
     expect(history.filter(v=>v.isActive)).toHaveLength(1);
     expect(history.every(v=>v.sampleIds?.length===1)).toBe(true);
-    expect((await current())[0]?.sampleIds?.sort()).toEqual(['source0','source1']);
+    expect([...new Set((await current())[0]?.proofs?.flatMap(r=>r.sampleIds))].sort()).toEqual(['source0','source1']);
   }finally{await other.close();}
 });
 
@@ -535,4 +535,62 @@ it('does not reuse proof from before a gap even if every assertion has the same 
   expect(await ops.queryAtPointInTime(275)).toEqual([]);
   expect(await ops.getRelationships({ at: 350, source: 'old' })).toEqual([]);
   expect(await ops.queryAtPointInTime(350)).toMatchObject([{ source: 'new', verification: 'unverified' }]);
+});
+
+it('inherits the effective start of an undated correction and refuses a conflicting replay', async () => {
+  await ops.createRelationship({...edge, validAt:null});
+  const [original] = await current();
+  await new Promise(resolve => setTimeout(resolve, 10));
+  const edit = {...edge, validAt:null, correction:true, replaces:original!.version!, fact:'changed'};
+  await ops.createRelationship(edit);
+  expect((await current())[0]?.effectiveAt).toBe(original!.effectiveAt);
+  await expect(ops.createRelationship({...edit,fact:'different'})).rejects.toThrow(/already corrected/);
+});
+
+it('keeps original proof endpoints after moving an alias', async () => {
+  await ops.createEntity({...head,text:'Alias'});
+  await ops.createRelationship({...edge,headText:'Alias'});
+  const endpoints = (await ops.getEntityTimeline('Alias'))[0]!.endpoints;
+  await ops.mergeEntities(head.text,head.type,'Alias',head.type);
+  expect((await current())[0]?.endpoints).toBe(endpoints);
+});
+
+it('distinguishes equal turn numbers in different sources', async () => {
+  for (const source of ['first','second']) await ops.createRelationship({...edge,source,turnId:'1'});
+  expect(await ops.getEntityTimeline(head.text)).toHaveLength(2);
+});
+
+it('rejects confidence just above one', async () => {
+  await expect(ops.createRelationship({...edge,confidence:1.1})).rejects.toThrow(/confidence/);
+});
+
+it('selects a complete source assertion and identifies each supporting version', async () => {
+  await ops.createRelationship({...edge,source:'early',confidence:0.2,reason:'first'});
+  const [first]=await current();
+  await ops.createRelationship({...edge,source:'late',confidence:0.8,reason:'second',validAt:200});
+  expect(await ops.getRelationships({source:'early'})).toMatchObject([
+    {version:first!.version,source:'early',reason:'first',validAt:100,confidence:0.2},
+  ]);
+  expect((await current())[0]?.proofs).toMatchObject([
+    {source:'late',validAt:200,reason:'second'}, {version:first!.version,validAt:100,reason:'first'},
+  ]);
+});
+
+it('rejects a stale clear of an inherited bound and preserves the original invalidation',async()=>{
+  await ops.createRelationship(edge);
+  await ops.invalidateRelationship(head.text,head.type,tail.text,tail.type,edge.type);
+  const [old]=await ops.getEntityTimeline(head.text);
+  const edit={...edge,correction:true,replaces:old!.version!,fact:'new'};
+  await new Promise(resolve=>setTimeout(resolve,10));
+  await ops.createRelationship(edit);
+  expect.soft((await ops.getEntityTimeline(head.text))[0]?.expiredAt).toBe(old!.expiredAt);
+  await expect(ops.createRelationship({...edit,invalidAt:null})).rejects.toThrow(/already corrected/);
+});
+
+it('validates provenance without promoting unknown origins',async()=>{
+  for(const field of [{origin:42},{source:false}]) {
+    await expect(ops.createRelationship(Object.assign({},edge,field))).rejects.toThrow();
+  }
+  await ops.createRelationship({...edge,origin:'unknown'});
+  expect((await current())[0]?.origin).toBe('unknown');
 });

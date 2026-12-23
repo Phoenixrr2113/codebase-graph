@@ -42,13 +42,16 @@ interface Evidence {
 
 function trust(input: Evidence & { properties?: Record<string, unknown> }): QueryParams {
   if ('confidence' in input && input.confidence!=null && (typeof input.confidence !== 'number' || !(input.confidence >= 0 && input.confidence <= 1))) throw new Error('Invalid confidence');
-  const origin = input.origin === 'extracted' ? 'extracted' : 'stated';
+  if ('source' in input && input.source !== undefined) validateStrings({source:input.source});
+  const origin = input.origin === undefined ? 'stated' : input.origin;
+  if (!['stated','extracted','unknown'].includes(origin)) throw new Error('Invalid origin');
   const evidence = input.evidence ?? input.properties?.['evidence'];
   if (evidence!=null) validateStrings({evidence});
-  if (input.verification && !['verified','unknown','unverified'].includes(input.verification)) throw new Error('Invalid verification');
-  const verified = (input.verification ?? input.properties?.['verification']) === 'verified';
+  const status = input.verification ?? input.properties?.['verification'];
+  if (status !== undefined && (typeof status !== 'string' || !['verified','unknown','unverified'].includes(status))) throw new Error('Invalid verification');
+  const verified = status === 'verified';
   if (verified && (typeof evidence !== 'string' || !evidence.trim())) throw new Error('Verification requires evidence');
-  return { origin, verification: verified ? 'verified' : 'unverified', evidence: verified ? String(evidence) : null };
+  return { origin, verification: status ?? 'unverified', evidence: verified ? String(evidence) : null };
 }
 
 export interface KnowledgeEntity extends Evidence {
@@ -133,7 +136,11 @@ export interface RelationshipResult extends Evidence {
   withdrawn?: boolean;
   version?: string;
   replaces?: string;
-  proofs?: {version:string; source:string|null; sampleIds:string[]; evidence:string|null; endpoints:string; turnId:string|null}[];
+  proofs?: {
+    origin?:string; verification?:string;
+    version:string; endpoints:string; validAt?:number|null|undefined; invalidAt?:number|null; confidence:number; reason?:string|null;
+    source:string|null; sampleIds:string[]; evidence:string|null; turnId:string|null;
+  }[];
   forgetReason?: string | null;
   headId?: string;
   headProject?: string;
@@ -249,6 +256,7 @@ export interface AboutEdgeInput {
  * Result when querying ABOUT edges.
  */
 export interface AboutEdgeResult {
+  sourceMatches?: boolean;
   entityId?: string;
   project?: string;
   targetId?: string;
@@ -329,7 +337,7 @@ export interface KnowledgeOperations {
 
   // --- ABOUT Edges (Entity → Code Node bridge) ---
   createAboutEdge(input: AboutEdgeInput): Promise<boolean>;
-  getAboutEdgesForEntity(entityText: string, entityType: string, limit?: number, project?: string): Promise<AboutEdgeResult[]>;
+  getAboutEdgesForEntity(entityText: string, entityType: string, limit?: number, project?: string, recall?: {source?:string|undefined}): Promise<AboutEdgeResult[]>;
   // --- Entity Resolution ---
   /** Move both directions atomically. An absent duplicate is a no-op. Ambiguous keys fail. */
   mergeEntities(canonicalText: string, canonicalType: string, duplicateText: string, duplicateType: string, project?: string): Promise<MergeEntitiesResult>;
@@ -409,8 +417,6 @@ const KG_CYPHER = {
    * Upsert entity — atomic MERGE replaces check-then-insert (QUAL.2).
    * ON CREATE: initializes all fields for a new entity.
    * ON MATCH: bumps access count and relevance for existing entity.
-   * Embedding is set separately (see UPSERT_ENTITY_EMBEDDING) since vecf32()
-   * can't be used inside MERGE ON CREATE SET.
    */
   UPSERT_ENTITY: `
     MERGE (n:Entity {text: $text, type: $type, scope: $scope})
@@ -438,14 +444,6 @@ const KG_CYPHER = {
       n.sampleIds = ${sources('coalesce(n.sampleIds,[]) + [$sampleId]')},
       n.verification = CASE WHEN $verification = 'verified' THEN $verification ELSE n.verification END,
       n.evidence = coalesce($evidence,n.evidence)
-    RETURN n.id as id
-  `,
-
-  /** Set embedding vector on entity (must use vecf32 outside MERGE) */
-  UPSERT_ENTITY_EMBEDDING: `
-    MATCH (n:Entity {text: $text, type: $type, scope: $scope})
-    SET n.embedding = vecf32($embedding)
-    RETURN n.id as id
   `,
 
   // --- Temporal Memory ---
@@ -500,9 +498,10 @@ const KG_CYPHER = {
   /** Get all ABOUT edges for a knowledge entity (entity → code nodes) */
   GET_ABOUT_FOR_ENTITY: `
     MATCH (e:Entity)-[r:ABOUT]->(t)
-    WHERE e.text = $entityText AND e.type = $entityType AND NOT t:PendingAbout
+    WHERE e.text = $entityText AND e.type = $entityType AND ($pending OR NOT t:PendingAbout)
       AND ($project IS NULL OR coalesce(e.scope,-1) IN [-1, $project])
-    RETURN e.text AS entityText, e.type AS entityType, e.id AS entityId, CASE WHEN coalesce(e.scope,-1)=-1 THEN '' ELSE e.scope END AS project, t.id AS targetId, t.filePath AS path,
+    RETURN ($source IS NOT NULL AND any(s IN ${sources('e.sampleIds')} WHERE s STARTS WITH $source)) AS sourceMatches,
+           e.text AS entityText, e.type AS entityType, e.id AS entityId, CASE WHEN coalesce(e.scope,-1)=-1 THEN '' ELSE e.scope END AS project, t.id AS targetId, t.filePath AS path,
            labels(t)[0] AS targetLabel,
            CASE
              WHEN t:File THEN t.filePath
@@ -523,8 +522,7 @@ const KG_CYPHER = {
 // Compact positional rows avoid repeating field names in every Cypher parameter.
 const columns = ['index','id','text','type','scope','confidence','sampleId','properties','origin','verification','evidence'];
 const BATCH_ENTITIES = 'UNWIND $batch AS row ' + KG_CYPHER.UPSERT_ENTITY
-  .replace('RETURN n.id', 'RETURN row[0] AS index, n.id')
-  .replace(/\$(\w+)/g,(token,key:string)=>key==='now'?token:`row[${columns.indexOf(key)}]`);
+  .replace(/\$(\w+)/g,(token,key:string)=>key==='now'?token:`row[${columns.indexOf(key)}]`) + ' RETURN row[0] AS index, n.id AS id';
 
 class KnowledgeOperationsImpl implements KnowledgeOperations {
   constructor(private readonly client: GraphClient) {}
@@ -569,11 +567,11 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
       OPTIONAL MATCH (legacy:Entity {text:$text,type:$type}) WHERE legacy.scope IS NULL AND $scope=-1
       SET legacy.scope=-1
       WITH count(legacy) AS migrated
-      ${KG_CYPHER.UPSERT_ENTITY}`,{params});
+      ${KG_CYPHER.UPSERT_ENTITY}
+      ${entity.embedding ? 'WITH n SET n.embedding = vecf32($embedding)' : ''}
+      RETURN n.id AS id`,{params:{...params,embedding:entity.embedding ?? null}});
     const id = result.data[0]?.id;
     if (!id) throw new Error('Entity id is already assigned to another key');
-    if (entity.embedding) await this.client.query(KG_CYPHER.UPSERT_ENTITY_EMBEDDING,
-      {params:{...params,embedding:entity.embedding}});
     return id;
   }
 
@@ -637,6 +635,10 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
 
   @trace()
   async createRelationship(rel: KnowledgeRelationship): Promise<void> {
+    return this.append(rel, true);
+  }
+
+  private async append(rel: KnowledgeRelationship, retryOnce: boolean): Promise<void> {
     const {headText,headType,tailText,tailType,type,headProject,tailProject,turnId,requestId,replaces}=rel;
     validateStrings({headText,headType,tailText,tailType,type,...(headProject!=null && headProject!=='' && {headProject}),
       ...(tailProject!=null && tailProject!=='' && {tailProject})},true);
@@ -660,12 +662,15 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
     const identity=requestId ? ['request',requestId] : source && turnId ? ['turn',source,turnId] : null;
     const retryKey=identity && createHash('sha256').update(JSON.stringify([type,identity])).digest('hex');
     const correction=rel.correction ? createHash('sha256').update(JSON.stringify([rel.fact,source,turnId,
-      rel.sampleId,valid,invalid,deadline,reason,proof,rel.confidence,rel.properties,rel.factEmbedding,...(rel.reason ? [rel.reason] : [])])).digest('hex') : null;
+      rel.sampleId,valid,rel.invalidAt===null ? "clear" : invalid,rel.forgetAfter===null ? "clear" : deadline,reason,proof,rel.confidence,rel.properties,rel.factEmbedding,...(rel.reason ? [rel.reason] : [])])).digest('hex') : null;
     let target=replaces;
     let guard='';
     if (rel.correction) {
       const rows=await this.pair(params);
-      if (retryKey && rows.some(r=>r.retry===retryKey)) return;
+      if (retryKey && rows.some(r=>r.retry===retryKey)) {
+        if (rows.some(r=>r.retry===retryKey && r.request===correction && (!target || r.replaces===target || r.replaces?.endsWith('-'+target)))) return;
+        throw new Error('Conflicting correction retry');
+      }
       const live=rows.filter(r=>!r.withdrawn);
       const candidates=target ? rows.filter(r=>r.version===target || (/^[a-f0-9]{12}$/.test(target!) && r.version.endsWith(target!)))
         : live.length===1 ? live : live.filter(r=>r.validAt===valid && valid!==null);
@@ -692,7 +697,7 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
       guard=`${uniqueRetry} ${match} MATCH (h)-[old:RELATES_TO]->(t) WHERE coalesce(old.version,'legacy:'+toString(id(old)))=$target
         AND old.type=$relType AND NOT coalesce(old.withdrawn,false)
         AND coalesce(old.expired_at,-1)=$expiry
-        SET old.withdrawn=true,old.expired_at=$now WITH h,t`;
+        SET old.withdrawn=true,old.expired_at=coalesce(old.expired_at,$now) WITH h,t`;
       Object.assign(params,{suffix:replaces ?? null,stated:rel.validAt ?? null,sameStart:old.validAt!=null && old.validAt===rel.validAt,expiry:old.expiredAt ?? -1});
     }
     if (Math.min(invalid ?? Infinity,deadline ?? Infinity)<=effective) throw new Error('Invalid validity interval');
@@ -711,8 +716,10 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
       RETURN add`,{params:{...params,values:[value],now,target:target ?? null,version,
         key:value.retry,vector:rel.factEmbedding ?? null}});
     if (!result.data.length) {
-      const names=await this.client.roQuery<{scope:string}>('MATCH (e:Entity) WHERE e.text IN [$headText,$tailText] RETURN DISTINCT e.scope AS scope',{params});
-      throw new Error('Missing or ambiguous endpoint or changed version. Available projects: '+names.data.map(n=>n.scope).join(', '));
+      if (target && retryOnce) return this.append({...rel,replaces:target}, false);
+      const names=await this.client.roQuery<{scope:string|null|number}>('MATCH (e:Entity) WHERE e.text IN [$headText,$tailText] RETURN DISTINCT e.scope AS scope',{params});
+      const scopes=names.data.map(n=>typeof n.scope==='string' && n.scope ? n.scope : 'shared');
+      throw new Error('Missing or ambiguous endpoint or changed version. Available projects: '+(scopes.join(', ') || 'none'));
     }
   }
 
@@ -724,13 +731,17 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
   async invalidateRelationship(headText:string,headType:string,tailText:string,tailType:string,relType:string,
     headProject='',tailProject='',expectedFact?:string|null,expectedVersion?:string):Promise<boolean> {
     const params={headText,headType,tailText,tailType,relType,headProject:headProject || -1,tailProject:tailProject || -1};
-    const now=Date.now();
-    const [row]=resolveFacts(await this.pair(params),now);
-    if (!row || (expectedVersion && expectedVersion!==row.version) || (expectedFact!==undefined && row.fact!==expectedFact)) return false;
-    const result=await this.client.query(`${PAIR} MATCH (h)-[r:RELATES_TO]->(t)
-      WHERE coalesce(r.version,'legacy:'+toString(id(r)))=$version AND NOT coalesce(r.withdrawn,false)
-      SET r.expired_at=$now RETURN true`,{params:{...params,version:row.version!,now}});
-    return !!result.data.length;
+    for (let attempt=0;attempt<2;attempt++) {
+      const now=Date.now();
+      const [row]=resolveFacts(await this.pair(params),now);
+      if (!row || (expectedVersion && expectedVersion!==row.version) || (expectedFact!==undefined && row.fact!==expectedFact)) return false;
+      const result=await this.client.query(`${PAIR} MATCH (h)-[r:RELATES_TO]->(t)
+        WHERE coalesce(r.version,'legacy:'+toString(id(r)))=$version AND NOT coalesce(r.withdrawn,false)
+          AND coalesce(r.expired_at,-1)=$expiry
+        SET r.expired_at=$now RETURN true`,{params:{...params,version:row.version!,expiry:row.expiredAt ?? -1,now}});
+      if (result.data.length) return true;
+    }
+    return false;
   }
 
   async getRelationships(query: RelationshipFilter): Promise<RelationshipResult[]> {
@@ -1032,11 +1043,11 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
   async getAboutEdgesForEntity(
     entityText: string,
     entityType: string,
-    limit = 50, project?: string,
+    limit = 50, project?: string, recall?: {source?:string|undefined},
   ): Promise<AboutEdgeResult[]> {
     const result = await this.client.roQuery<AboutEdgeResult>(
       KG_CYPHER.GET_ABOUT_FOR_ENTITY,
-      { params: { entityText, entityType, limit, project: project ?? null } },
+      { params: { entityText, entityType, limit, project: project ?? null, pending:!!recall, source:recall?.source ?? null } },
     );
     return result.data;
   }
