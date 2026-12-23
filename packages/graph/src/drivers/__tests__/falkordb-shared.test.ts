@@ -3,7 +3,9 @@ import { ensureSchemaImpl } from '../falkordb-shared';
 
 function makeFakeGraph() {
   return {
-    query: vi.fn().mockResolvedValue({ data: [] }),
+    query: vi.fn(async (cypher: string) => ({ data: cypher === 'CALL db.constraints()' ? [['text', 'type', 'scope'], ['id']].map(properties => ({
+      type: 'UNIQUE', label: 'Entity', properties, status: 'OPERATIONAL',
+    })) : [] })),
     roQuery: vi.fn().mockResolvedValue({ data: [] }),
     constraintCreate: vi.fn().mockResolvedValue(undefined),
   };
@@ -151,7 +153,9 @@ describe('ensureSchemaImpl — embedding dim DI', () => {
     });
     graph.query.mockImplementation(async (cypher: string) => {
       if (cypher.includes('CREATE VECTOR INDEX')) throw new Error('vector create failed');
-      return { data: [] };
+      return { data: cypher === 'CALL db.constraints()' ? [['text', 'type', 'scope'], ['id']].map(properties => ({
+      type: 'UNIQUE', label: 'Entity', properties, status: 'OPERATIONAL',
+    })) : [] };
     });
 
     await expect(ensureSchemaImpl(graph as never, {

@@ -11,7 +11,7 @@
  * - Uses codebase-graph's GraphClient interface (driver-agnostic)
  * - Single RELATES_TO table with type property (Graphiti pattern)
  * - Deterministic default Entity ids derived from the Entity merge key
- * - Atomic upserts via MERGE (entities) and NOT EXISTS guard (relationships)
+ * - Atomic upserts via MERGE (entities) and conditional interval transitions (relationships)
  * - Embedding vectors passed in from caller (inference layer handles generation)
  * - Bi-temporal fields on edges (valid_at, invalid_at, created_at, expired_at)
  */
@@ -21,7 +21,8 @@ import { createLogger, trace, toErrorMessage } from '@codegraph/logger';
 
 const logger = createLogger({ namespace: 'graph:knowledge-operations' });
 
-export function deriveEntityId(text: string, type: string): string {
+export function deriveEntityId(text: string, type: string, project = ''): string {
+  if (project) return `ScopedEntity:${JSON.stringify([project, type, text])}`;
   return `Entity:${type}:${text}`;
 }
 
@@ -29,7 +30,22 @@ export function deriveEntityId(text: string, type: string): string {
 // Types
 // ============================================================================
 
-export interface KnowledgeEntity {
+interface Evidence {
+  origin?: 'extracted' | 'stated' | 'unknown';
+  verification?: 'verified' | 'unverified' | 'unknown';
+  evidence?: string | null;
+}
+
+function trust(input: Evidence & { properties?: Record<string, unknown> }): QueryParams {
+  const origin = input.origin === 'extracted' ? 'extracted' : 'stated';
+  const evidence = input.evidence ?? input.properties?.['evidence'];
+  const verified = (input.verification ?? input.properties?.['verification']) === 'verified';
+  if (verified && (typeof evidence !== 'string' || !evidence.trim())) throw new Error('Verification requires evidence');
+  return { origin, verification: verified ? 'verified' : 'unverified', evidence: verified ? String(evidence) : null };
+}
+
+export interface KnowledgeEntity extends Evidence {
+  project?: string | undefined;
   id?: string;
   text: string;
   type: string;
@@ -39,7 +55,12 @@ export interface KnowledgeEntity {
   properties?: Record<string, unknown>;
 }
 
-export interface KnowledgeRelationship {
+export interface KnowledgeRelationship extends Evidence {
+  headProject?: string | undefined;
+  tailProject?: string | undefined;
+  correction?: boolean;
+  turnId?: string | undefined;
+  source?: string | undefined;
   headText: string;
   headType: string;
   tailText: string;
@@ -79,7 +100,9 @@ export interface MemoryStats {
   newestAccess: number | null;
 }
 
-export interface EntitySearchResult {
+export interface EntitySearchResult extends Evidence {
+  project?: string;
+  score?: number;
   id: string;
   text: string;
   type: string;
@@ -91,7 +114,11 @@ export interface EntitySearchResult {
   embedding?: number[] | undefined;
 }
 
-export interface RelationshipResult {
+export interface RelationshipResult extends Evidence {
+  headId?: string;
+  headProject?: string;
+  tailId?: string;
+  tailProject?: string;
   headText: string;
   headType: string;
   tailText: string;
@@ -99,59 +126,55 @@ export interface RelationshipResult {
   relationType: string;
   confidence: number;
   fact: string | null;
+  sampleIds?: string[];
+  source?: string;
+  turnId?: string;
+  validAt?: number | null;
+  invalidAt?: number | null;
+  expiredAt?: number | null;
+  forgetAfter?: number | null;
 }
 
-// --- Temporal Query Result Types ---
-
-export interface TemporalQueryResult {
-  headText: string;
-  headType: string;
-  tailText: string;
-  tailType: string;
-  relationType: string;
-  confidence: number;
-  fact: string | null;
+export interface TemporalQueryResult extends RelationshipResult {
   validAt: number | null;
   invalidAt: number | null;
 }
 
-export interface TemporalChangeResult {
+export interface TemporalChangeResult extends TemporalQueryResult {
   change: 'established' | 'superseded';
-  headText: string;
-  headType: string;
-  tailText: string;
-  tailType: string;
-  relationType: string;
-  confidence: number;
-  fact: string | null;
-  validAt: number | null;
-  invalidAt: number | null;
 }
 
-export interface FactSearchResult {
-  headText: string;
-  headType: string;
-  tailText: string;
-  tailType: string;
-  relationType: string;
-  confidence: number;
-  fact: string | null;
-  validAt: number | null;
-  invalidAt: number | null;
-  score: number;
+export interface FactSearchResult extends TemporalQueryResult { score: number }
+export interface TimelineEntry extends TemporalQueryResult { isActive: boolean }
+
+export interface EntityFilter {
+  project?: string | undefined;
+  type?: string | undefined;
+  textContains?: string | undefined;
+  source?: string | undefined;
+  at?: number | undefined;
+  minRelevance?: number | undefined;
+  since?: number | undefined;
+  limit?: number | undefined;
 }
 
-export interface TimelineEntry {
-  headText: string;
-  headType: string;
-  tailText: string;
-  tailType: string;
-  relationType: string;
-  confidence: number;
-  fact: string | null;
-  validAt: number | null;
-  invalidAt: number | null;
-  isActive: boolean;
+export interface RelationshipFilter {
+  entityText?: string | undefined;
+  entityType?: string | undefined;
+  relationType?: string | undefined;
+  direction?: 'incoming' | 'outgoing' | 'both' | undefined;
+  project?: string | undefined;
+  source?: string | undefined;
+  limit?: number | undefined;
+  includeInvalidated?: boolean;
+  includeExpired?: boolean;
+  at?: number | undefined;
+}
+
+export interface ImportResult {
+  entities: number;
+  relationships: number;
+  outcomes?: Array<{ kind: 'entity' | 'relationship'; index: number; stored: boolean; id?: string; error?: string }>;
 }
 
 /**
@@ -163,6 +186,7 @@ export type AboutLinkMethod = 'exact_match' | 'embedding_similarity' | 'llm_veri
  * Input for creating an ABOUT edge (Entity → Code Node).
  */
 export interface AboutEdgeInput {
+  project?: string | undefined;
   /** Text of the knowledge entity */
   entityText: string;
   /** Type of the knowledge entity */
@@ -190,6 +214,9 @@ export interface AboutEdgeInput {
  * Result when querying ABOUT edges.
  */
 export interface AboutEdgeResult {
+  entityId?: string;
+  project?: string;
+  targetId?: string;
   /** Entity text */
   entityText: string;
   /** Entity type */
@@ -240,33 +267,33 @@ export interface MergeEntitiesResult {
 export interface KnowledgeOperations {
   // --- Entity CRUD ---
   createEntity(entity: KnowledgeEntity): Promise<string>;
-  searchEntities(query: { type?: string; textContains?: string; limit?: number }): Promise<EntitySearchResult[]>;
+  searchEntities(query: EntityFilter): Promise<EntitySearchResult[]>;
 
   // --- Relationship CRUD ---
   createRelationship(rel: KnowledgeRelationship): Promise<void>;
-  getRelationships(query: { entityText?: string; entityType?: string; relationType?: string; limit?: number; includeInvalidated?: boolean; includeExpired?: boolean }): Promise<RelationshipResult[]>;
+  getRelationships(query: RelationshipFilter): Promise<RelationshipResult[]>;
   /** Invalidate a relationship by setting invalid_at to now. Used by conflict resolution. */
-  invalidateRelationship(headText: string, headType: string, tailText: string, tailType: string, relationType: string): Promise<boolean>;
+  invalidateRelationship(headText: string, headType: string, tailText: string, tailType: string, relationType: string, headProject?: string, tailProject?: string, expectedFact?: string | null): Promise<boolean>;
 
   // --- Batch Import ---
   importEntitiesAndRelationships(
     entities: KnowledgeEntity[],
     relationships: KnowledgeRelationship[],
     sampleId: string
-  ): Promise<{ entities: number; relationships: number }>;
+  ): Promise<ImportResult>;
 
   // --- Temporal Memory ---
-  touchEntity(text: string, type: string): Promise<boolean>;
+  touchEntity(text: string, type: string, project?: string): Promise<boolean>;
   decayRelevance(config?: Partial<DecayConfig>): Promise<{ decayed: number }>;
   pruneOldEntities(threshold?: number): Promise<{ pruned: number }>;
   getMemoryStats(): Promise<MemoryStats>;
 
   // --- Vector Search ---
-  searchEntitiesByVector(embedding: number[], limit?: number): Promise<EntitySearchResult[]>;
+  searchEntitiesByVector(embedding: number[], limit?: number, filter?: EntityFilter): Promise<EntitySearchResult[]>;
 
   // --- ABOUT Edges (Entity → Code Node bridge) ---
   createAboutEdge(input: AboutEdgeInput): Promise<boolean>;
-  getAboutEdgesForEntity(entityText: string, entityType: string, limit?: number): Promise<AboutEdgeResult[]>;
+  getAboutEdgesForEntity(entityText: string, entityType: string, limit?: number, project?: string): Promise<AboutEdgeResult[]>;
   // --- Entity Resolution ---
   /**
    * Merge duplicate entity into canonical: transfer relationships and ABOUT edges,
@@ -295,35 +322,62 @@ export interface KnowledgeOperations {
    * false`. Callers must check `success` rather than assuming the promise
    * resolving means the merge completed.
    */
-  mergeEntities(canonicalText: string, canonicalType: string, duplicateText: string, duplicateType: string): Promise<MergeEntitiesResult>;
+  mergeEntities(canonicalText: string, canonicalType: string, duplicateText: string, duplicateType: string, project?: string): Promise<MergeEntitiesResult>;
 
   // --- Speaker Queries ---
   /** Get entities mentioned by a speaker (via SAID relationships) */
-  getEntitiesBySpeaker(speakerText: string, limit?: number): Promise<Array<EntitySearchResult & { fact?: string | null }>>;
+  getEntitiesBySpeaker(speakerText: string, limit?: number, filter?: RelationshipFilter): Promise<Array<EntitySearchResult & { fact?: string | null }>>;
 
   // --- Fact Search ---
   /** Search relationships by fact embedding similarity */
-  searchFactsByVector(embedding: number[], limit?: number): Promise<FactSearchResult[]>;
+  searchFactsByVector(embedding: number[], limit?: number, filter?: RelationshipFilter): Promise<FactSearchResult[]>;
 
   // --- Provenance ---
   /** Search entities by sampleId prefix */
-  searchEntitiesBySource(sourcePrefix: string, limit?: number): Promise<EntitySearchResult[]>;
+  searchEntitiesBySource(sourcePrefix: string, limit?: number, filter?: EntityFilter): Promise<EntitySearchResult[]>;
 
   // --- Temporal Queries ---
   /** Reconstruct knowledge state at a specific point in time */
-  queryAtPointInTime(timestamp: number): Promise<TemporalQueryResult[]>;
+  queryAtPointInTime(timestamp: number, filter?: RelationshipFilter): Promise<TemporalQueryResult[]>;
   /** Find facts established or superseded within a time range */
-  queryChangesInRange(from: number, to: number): Promise<TemporalChangeResult[]>;
+  queryChangesInRange(from: number, to: number, filter?: RelationshipFilter): Promise<TemporalChangeResult[]>;
   /** Get full chronological history of an entity's relationships */
-  getEntityTimeline(entityText: string, entityType?: string): Promise<TimelineEntry[]>;
+  getEntityTimeline(entityText: string, entityType?: string, filter?: RelationshipFilter): Promise<TimelineEntry[]>;
   /** Search entities by relevance score and last access time */
-  searchByRelevance(opts: { minRelevance?: number; since?: number; limit?: number }): Promise<EntitySearchResult[]>;
+  searchByRelevance(opts: EntityFilter): Promise<EntitySearchResult[]>;
 
 }
 
 // ============================================================================
 // Cypher Templates (FalkorDB-compatible)
 // ============================================================================
+
+// Legacy writers appended a list as a single element. The number of opening
+// brackets bounds nesting depth. Keep first occurrence order on reads and writes.
+export function sources(value: string): string {
+  return `reduce(ids = [], item IN
+    reduce(items = coalesce(${value}, []), depth IN range(1, size(split(toJSON(coalesce(${value}, [])), '[')) - 2) |
+      reduce(flat = [], part IN items | flat + part))
+    | CASE WHEN typeOf(item) = 'String' AND NOT item IN ids THEN ids + [item] ELSE ids END)`;
+}
+
+export function activeFact(edge = 'r', at = '$now'): string {
+  return `(${edge}.valid_at IS NULL OR ${edge}.valid_at <= ${at})
+    AND (${edge}.invalid_at IS NULL OR ${edge}.invalid_at > ${at})
+    AND (${edge}.forget_after IS NULL OR ${edge}.forget_after > ${at})
+    AND (${edge}.expired_at IS NULL OR ${edge}.expired_at > ${at})`;
+}
+
+const ENTITY_FIELDS = `n.id AS id, n.text AS text, n.type AS type, CASE WHEN coalesce(n.scope,-1)=-1 THEN '' ELSE n.scope END AS project,
+  n.confidence AS confidence, n.relevanceScore AS relevanceScore, n.createdAt AS createdAt,
+  n.lastAccessedAt AS lastAccessedAt, ${sources('n.sampleIds')} AS sampleIds,
+  coalesce(n.origin,'unknown') AS origin, coalesce(n.verification,'unknown') AS verification, n.evidence AS evidence`;
+const FACT_FIELDS = `h.id AS headId, h.text AS headText, h.type AS headType, CASE WHEN coalesce(h.scope,-1)=-1 THEN '' ELSE h.scope END AS headProject,
+  t.id AS tailId, t.text AS tailText, t.type AS tailType, CASE WHEN coalesce(t.scope,-1)=-1 THEN '' ELSE t.scope END AS tailProject,
+  r.type AS relationType, r.confidence AS confidence, r.fact AS fact,
+  r.valid_at AS validAt, r.invalid_at AS invalidAt, r.expired_at AS expiredAt, r.forget_after AS forgetAfter,
+  r.source AS source, r.turnId AS turnId, CASE WHEN r.sampleIds IS NULL THEN [] ELSE ${sources('r.sampleIds')} END AS sampleIds,
+  coalesce(r.origin,'unknown') AS origin, coalesce(r.verification,'unknown') AS verification, r.evidence AS evidence`;
 
 const KG_CYPHER = {
   // --- Entity operations ---
@@ -336,7 +390,10 @@ const KG_CYPHER = {
    * can't be used inside MERGE ON CREATE SET.
    */
   UPSERT_ENTITY: `
-    MERGE (n:Entity {text: $text, type: $type})
+    OPTIONAL MATCH (legacy:Entity {text:$text,type:$type}) WHERE legacy.scope IS NULL AND $scope=-1
+    SET legacy.scope=-1
+    WITH count(legacy) AS migrated
+    MERGE (n:Entity {scope: $scope, text: $text, type: $type})
     ON CREATE SET
       n.id = $id,
       n.confidence = $confidence,
@@ -344,7 +401,8 @@ const KG_CYPHER = {
       n.lastAccessedAt = $now,
       n.accessCount = 1,
       n.relevanceScore = 1.0,
-      n.sampleIds = $sampleIds,
+      n.origin = $origin, n.verification = $verification, n.evidence = $evidence,
+      n.sampleIds = [$sampleId],
       n.properties = $properties
     ON MATCH SET
       n.id = coalesce(n.id, $id),
@@ -354,100 +412,63 @@ const KG_CYPHER = {
         WHEN n.relevanceScore < 1.0 THEN n.relevanceScore + 0.1
         ELSE 1.0
       END,
-      n.sampleIds = coalesce(n.sampleIds, []) + [$sampleIds]
+      n.sampleIds = ${sources('coalesce(n.sampleIds,[]) + [$sampleId]')},
+      n.verification = CASE WHEN $verification = 'verified' THEN $verification ELSE n.verification END,
+      n.evidence = coalesce($evidence,n.evidence)
     RETURN n.id as id
   `,
 
   /** Set embedding vector on entity (must use vecf32 outside MERGE) */
   UPSERT_ENTITY_EMBEDDING: `
-    MATCH (n:Entity {text: $text, type: $type})
+    MATCH (n:Entity {scope: $scope, text: $text, type: $type})
     SET n.embedding = vecf32($embedding)
     RETURN n.id as id
   `,
 
-  /** Search entities with optional type/text filters */
-  SEARCH_ENTITIES_BY_TYPE: `
-    MATCH (n:Entity)
-    WHERE n.type = $type
-    RETURN n.id as id, n.text as text, n.type as type,
-           n.confidence as confidence, n.relevanceScore as relevanceScore,
-           n.createdAt as createdAt, n.lastAccessedAt as lastAccessedAt,
-           n.embedding as embedding
-    ORDER BY n.relevanceScore DESC
-    LIMIT $limit
-  `,
-
-  SEARCH_ENTITIES_BY_TEXT: `
-    MATCH (n:Entity)
-    WHERE n.text CONTAINS $textContains
-    RETURN n.id as id, n.text as text, n.type as type,
-           n.confidence as confidence, n.relevanceScore as relevanceScore,
-           n.createdAt as createdAt, n.lastAccessedAt as lastAccessedAt,
-           n.embedding as embedding
-    ORDER BY n.relevanceScore DESC
-    LIMIT $limit
-  `,
-
-  SEARCH_ENTITIES_BY_TYPE_AND_TEXT: `
-    MATCH (n:Entity)
-    WHERE n.type = $type AND n.text CONTAINS $textContains
-    RETURN n.id as id, n.text as text, n.type as type,
-           n.confidence as confidence, n.relevanceScore as relevanceScore,
-           n.createdAt as createdAt, n.lastAccessedAt as lastAccessedAt,
-           n.embedding as embedding
-    ORDER BY n.relevanceScore DESC
-    LIMIT $limit
-  `,
-
-  SEARCH_ALL_ENTITIES: `
-    MATCH (n:Entity)
-    RETURN n.id as id, n.text as text, n.type as type,
-           n.confidence as confidence, n.relevanceScore as relevanceScore,
-           n.createdAt as createdAt, n.lastAccessedAt as lastAccessedAt,
-           n.embedding as embedding
-    ORDER BY n.relevanceScore DESC
-    LIMIT $limit
-  `,
-
-  // --- Relationship operations ---
-
-  /**
-   * Upsert relationship — atomic two-step replaces check-then-insert (QUAL.2).
-   * Step 1: CREATE the edge if it doesn't exist yet (conditional via WHERE NOT EXISTS).
-   * Step 2: UPDATE sample tracking on the (now-guaranteed) edge.
-   * Both steps run as separate queries but are idempotent, so concurrent calls
-   * produce at most one edge (the CREATE has a WHERE NOT EXISTS guard).
-   */
-  UPSERT_RELATIONSHIP_CREATE: `
-    MATCH (h:Entity), (t:Entity)
-    WHERE h.text = $headText AND h.type = $headType
-      AND t.text = $tailText AND t.type = $tailType
-    OPTIONAL MATCH (h)-[existing:RELATES_TO]->(t)
-    WHERE existing.type = $relType
-    WITH h, t, existing
-    WHERE existing IS NULL
-    CREATE (h)-[r:RELATES_TO {
-      type: $relType,
-      confidence: $confidence,
-      fact: $fact,
-      fact_embedding: CASE WHEN $factEmbedding IS NOT NULL THEN vecf32($factEmbedding) ELSE NULL END,
-      valid_at: $validAt,
-      invalid_at: $invalidAt,
-      created_at: $now,
-      expired_at: $expiredAt,
-      forget_after: $forgetAfter,
-      forget_reason: $forgetReason,
-      sampleIds: $sampleIds,
-      properties: $properties
-    }]->(t)
-  `,
-
-  UPSERT_RELATIONSHIP_UPDATE: `
-    MATCH (h:Entity)-[r:RELATES_TO]->(t:Entity)
-    WHERE h.text = $headText AND h.type = $headType
-      AND t.text = $tailText AND t.type = $tailType
-      AND r.type = $relType
-    SET r.sampleIds = coalesce(r.sampleIds, []) + [$sampleId]
+  // FalkorDB executes the whole transition under its writer lock. Pick the
+  // covering interval and next start before modifying either. Replays can
+  // identify a closed assertion by source even if supplied without a date.
+  WRITE_FACT: `
+    MATCH (h:Entity {text:$headText,type:$headType})
+    WHERE coalesce(h.scope,-1)=$headProject
+    WITH collect(h) AS heads WHERE size(heads)=1
+    MATCH (t:Entity {text:$tailText,type:$tailType})
+    WHERE coalesce(t.scope,-1)=$tailProject
+    WITH heads, collect(t) AS tails WHERE size(tails)=1
+    WITH heads[0] AS h, tails[0] AS t
+    OPTIONAL MATCH (h)-[e:RELATES_TO]->(t) WHERE e.type=$relType
+    WITH h,t,e ORDER BY e.valid_at DESC, e.created_at DESC
+    WITH h,t,collect(e) AS history
+    WITH h,t,
+      [x IN history WHERE x.expired_at IS NULL AND (x.valid_at IS NULL OR x.valid_at <= $at)
+        AND (x.invalid_at IS NULL OR x.invalid_at > $at)][0] AS prior,
+      [x IN history WHERE x.expired_at IS NULL AND x.valid_at > $at][-1] AS successor,
+      [x IN history WHERE $hasSource AND $sampleId IN ${sources('x.sampleIds')}
+        AND (x.fact=$fact OR (x.fact IS NULL AND $fact IS NULL))][0] AS replay
+    WHERE NOT $correction OR prior IS NOT NULL
+    WITH h,t,prior,successor,
+      CASE WHEN $correction THEN NULL WHEN replay IS NOT NULL THEN replay
+        WHEN prior IS NOT NULL AND (prior.forget_after IS NULL OR prior.forget_after > $at)
+          AND (prior.fact=$fact OR (prior.fact IS NULL AND $fact IS NULL)) THEN prior END AS retry,
+      CASE WHEN $correction THEN prior.invalid_at
+        WHEN successor IS NULL OR $invalidAt < successor.valid_at THEN $invalidAt ELSE successor.valid_at END AS endAt
+    FOREACH (old IN CASE WHEN retry IS NULL AND prior IS NOT NULL THEN [prior] ELSE [] END |
+      SET old.invalid_at = CASE WHEN $correction THEN old.invalid_at ELSE $at END,
+          old.expired_at = CASE WHEN $correction THEN $now ELSE old.expired_at END,
+          old.sampleIds = ${sources('old.sampleIds')})
+    FOREACH (same IN CASE WHEN retry IS NULL THEN [] ELSE [retry] END |
+      SET same.sampleIds = ${sources('coalesce(same.sampleIds,[]) + [$sampleId]')},
+          same.fact_embedding = CASE WHEN $vector IS NULL THEN same.fact_embedding ELSE vecf32($vector) END,
+          same.verification = CASE WHEN $verification = 'verified' THEN $verification ELSE same.verification END,
+          same.evidence = coalesce($evidence,same.evidence))
+    FOREACH (i IN CASE WHEN retry IS NULL THEN [1] ELSE [] END |
+      CREATE (h)-[:RELATES_TO {type:$relType, confidence:$confidence, fact:$fact,
+        fact_embedding:CASE WHEN $vector IS NOT NULL THEN vecf32($vector) END,
+        valid_at:CASE WHEN $correction THEN prior.valid_at ELSE $validAt END,
+        invalid_at:endAt, created_at:$now, forget_after:$forgetAfter, forget_reason:$forgetReason,
+        source:$source, turnId:$turnId, sampleIds:[$sampleId], properties:$properties,
+        origin:$origin, verification:$verification, evidence:$evidence}]->(t))
+    RETURN retry IS NULL AS created
   `,
 
   /** Invalidate a relationship — set invalid_at to mark it as superseded */
@@ -456,77 +477,11 @@ const KG_CYPHER = {
     WHERE h.text = $headText AND h.type = $headType
       AND t.text = $tailText AND t.type = $tailType
       AND r.type = $relType
-      AND r.invalid_at IS NULL
-    SET r.invalid_at = $now
+      AND coalesce(h.scope,-1)=$headProject AND coalesce(t.scope,-1)=$tailProject
+      AND (NOT $checkFact OR r.fact=$expectedFact OR (r.fact IS NULL AND $expectedFact IS NULL))
+      AND ${activeFact()}
+    SET r.invalid_at = $now, r.sampleIds = ${sources('r.sampleIds')}
     RETURN r.type as type
-  `,
-
-  /** Get relationships for an entity (valid only — excludes invalidated and expired) */
-  GET_RELATIONSHIPS: `
-    MATCH (h:Entity)-[r:RELATES_TO]->(t:Entity)
-    WHERE h.text = $entityText
-      AND r.invalid_at IS NULL
-      AND (r.forget_after IS NULL OR r.forget_after > $now)
-    RETURN h.text as headText, h.type as headType,
-           t.text as tailText, t.type as tailType,
-           r.type as relationType, r.confidence as confidence,
-           r.fact as fact
-    LIMIT $limit
-  `,
-
-  /** Get relationships for an entity (valid only, including expired — for includeExpired: true) */
-  GET_RELATIONSHIPS_INCLUDE_EXPIRED: `
-    MATCH (h:Entity)-[r:RELATES_TO]->(t:Entity)
-    WHERE h.text = $entityText
-      AND r.invalid_at IS NULL
-    RETURN h.text as headText, h.type as headType,
-           t.text as tailText, t.type as tailType,
-           r.type as relationType, r.confidence as confidence,
-           r.fact as fact
-    LIMIT $limit
-  `,
-
-  /** Get relationships for an entity (including invalidated — for history) */
-  GET_RELATIONSHIPS_ALL: `
-    MATCH (h:Entity)-[r:RELATES_TO]->(t:Entity)
-    WHERE h.text = $entityText
-    RETURN h.text as headText, h.type as headType,
-           t.text as tailText, t.type as tailType,
-           r.type as relationType, r.confidence as confidence,
-           r.fact as fact
-    LIMIT $limit
-  `,
-
-  GET_RELATIONSHIPS_BY_TYPE: `
-    MATCH (h:Entity)-[r:RELATES_TO]->(t:Entity)
-    WHERE r.type = $relationType
-      AND r.invalid_at IS NULL
-    RETURN h.text as headText, h.type as headType,
-           t.text as tailText, t.type as tailType,
-           r.type as relationType, r.confidence as confidence,
-           r.fact as fact
-    LIMIT $limit
-  `,
-
-  GET_RELATIONSHIPS_BY_ENTITY_TYPE: `
-    MATCH (h:Entity)-[r:RELATES_TO]->(t:Entity)
-    WHERE (h.type = $entityType OR t.type = $entityType)
-      AND r.invalid_at IS NULL
-    RETURN h.text as headText, h.type as headType,
-           t.text as tailText, t.type as tailType,
-           r.type as relationType, r.confidence as confidence,
-           r.fact as fact
-    LIMIT $limit
-  `,
-
-  GET_ALL_RELATIONSHIPS: `
-    MATCH (h:Entity)-[r:RELATES_TO]->(t:Entity)
-    WHERE r.invalid_at IS NULL
-    RETURN h.text as headText, h.type as headType,
-           t.text as tailText, t.type as tailType,
-           r.type as relationType, r.confidence as confidence,
-           r.fact as fact
-    LIMIT $limit
   `,
 
   // --- Temporal Memory ---
@@ -534,7 +489,7 @@ const KG_CYPHER = {
   /** Touch entity — refresh relevance on access */
   TOUCH_ENTITY: `
     MATCH (n:Entity)
-    WHERE n.text = $text AND n.type = $type
+    WHERE n.text = $text AND n.type = $type AND ($project IS NULL OR coalesce(n.scope,-1) IN [-1, $project])
     SET n.lastAccessedAt = $now,
         n.accessCount = n.accessCount + 1,
         n.relevanceScore = CASE
@@ -577,218 +532,12 @@ const KG_CYPHER = {
       max(n.lastAccessedAt) as newest
   `,
 
-  // --- Batch operations (QUAL.3 — UNWIND batching) ---
-
-  /**
-   * Batch upsert entities in a single roundtrip.
-   * Each item in $entities must have: text, type, id, confidence, sampleId, properties.
-   * Embeddings are set in a separate batch query (vecf32 constraint).
-   */
-  BATCH_UPSERT_ENTITIES: `
-    UNWIND $entities AS e
-    MERGE (n:Entity {text: e.text, type: e.type})
-    ON CREATE SET
-      n.id = e.id,
-      n.confidence = e.confidence,
-      n.createdAt = $now,
-      n.lastAccessedAt = $now,
-      n.accessCount = 1,
-      n.relevanceScore = 1.0,
-      n.sampleIds = [e.sampleId],
-      n.properties = e.properties
-    ON MATCH SET
-      n.id = coalesce(n.id, e.id),
-      n.lastAccessedAt = $now,
-      n.accessCount = n.accessCount + 1,
-      n.relevanceScore = CASE
-        WHEN n.relevanceScore < 1.0 THEN n.relevanceScore + 0.1
-        ELSE 1.0
-      END,
-      n.sampleIds = coalesce(n.sampleIds, []) + [e.sampleId]
-    RETURN n.id as id
-  `,
-
-  /** Batch set embeddings on entities (must use vecf32 outside MERGE) */
-  BATCH_SET_ENTITY_EMBEDDINGS: `
-    UNWIND $items AS item
-    MATCH (n:Entity {text: item.text, type: item.type})
-    SET n.embedding = vecf32(item.embedding)
-    RETURN n.id as id
-  `,
-
-  /**
-   * Batch upsert relationships in a single roundtrip.
-   * Two-step: conditional CREATE (NOT EXISTS guard) then sample tracking.
-   * Note: UNWIND + subquery pattern for the NOT EXISTS guard.
-   */
-  BATCH_UPSERT_RELATIONSHIPS: `
-    UNWIND $rels AS rel
-    MATCH (h:Entity), (t:Entity)
-    WHERE h.text = rel.headText AND h.type = rel.headType
-      AND t.text = rel.tailText AND t.type = rel.tailType
-    OPTIONAL MATCH (h)-[existing:RELATES_TO]->(t)
-    WHERE existing.type = rel.relType
-    WITH h, t, rel, existing
-    WHERE existing IS NULL
-    CREATE (h)-[r:RELATES_TO {
-      type: rel.relType,
-      confidence: rel.confidence,
-      fact: rel.fact,
-      valid_at: rel.validAt,
-      invalid_at: rel.invalidAt,
-      created_at: $now,
-      expired_at: NULL,
-      forget_after: rel.forgetAfter,
-      forget_reason: rel.forgetReason,
-      sampleIds: [rel.sampleId],
-      properties: rel.properties
-    }]->(t)
-  `,
-
-  /** Batch update sample tracking on existing relationships */
-  BATCH_UPDATE_RELATIONSHIP_SAMPLES: `
-    UNWIND $rels AS rel
-    MATCH (h:Entity)-[r:RELATES_TO]->(t:Entity)
-    WHERE h.text = rel.headText AND h.type = rel.headType
-      AND t.text = rel.tailText AND t.type = rel.tailType
-      AND r.type = rel.relType
-    SET r.sampleIds = coalesce(r.sampleIds, []) + [rel.sampleId]
-  `,
-
-  // --- Temporal Queries ---
-
-  /** Point-in-time: return only facts valid at a given timestamp */
-  QUERY_AT_POINT_IN_TIME: `
-    MATCH (h:Entity)-[r:RELATES_TO]->(t:Entity)
-    WHERE r.valid_at <= $timestamp
-      AND (r.invalid_at IS NULL OR r.invalid_at > $timestamp)
-    RETURN h.text AS headText, h.type AS headType,
-           t.text AS tailText, t.type AS tailType,
-           r.type AS relationType, r.confidence AS confidence,
-           r.fact AS fact, r.valid_at AS validAt, r.invalid_at AS invalidAt
-    ORDER BY r.valid_at DESC
-    LIMIT $limit
-  `,
-
-  /** Range query: facts established within a period */
-  QUERY_ESTABLISHED_IN_RANGE: `
-    MATCH (h:Entity)-[r:RELATES_TO]->(t:Entity)
-    WHERE r.valid_at >= $from AND r.valid_at <= $to
-    RETURN 'established' AS change,
-           h.text AS headText, h.type AS headType,
-           t.text AS tailText, t.type AS tailType,
-           r.type AS relationType, r.confidence AS confidence,
-           r.fact AS fact, r.valid_at AS validAt, r.invalid_at AS invalidAt
-    ORDER BY r.valid_at ASC
-  `,
-
-  /** Range query: facts superseded (invalidated) within a period */
-  QUERY_SUPERSEDED_IN_RANGE: `
-    MATCH (h:Entity)-[r:RELATES_TO]->(t:Entity)
-    WHERE r.invalid_at >= $from AND r.invalid_at <= $to
-    RETURN 'superseded' AS change,
-           h.text AS headText, h.type AS headType,
-           t.text AS tailText, t.type AS tailType,
-           r.type AS relationType, r.confidence AS confidence,
-           r.fact AS fact, r.valid_at AS validAt, r.invalid_at AS invalidAt
-    ORDER BY r.invalid_at ASC
-  `,
-
-  /** Entity timeline: full history of relationships for an entity (both directions) */
-  GET_ENTITY_TIMELINE: `
-    MATCH (h:Entity)-[r:RELATES_TO]-(t:Entity)
-    WHERE h.text = $entityText
-    RETURN h.text AS headText, h.type AS headType,
-           t.text AS tailText, t.type AS tailType,
-           r.type AS relationType, r.confidence AS confidence,
-           r.fact AS fact, r.valid_at AS validAt, r.invalid_at AS invalidAt,
-           CASE WHEN r.invalid_at IS NULL THEN true ELSE false END AS isActive
-    ORDER BY r.valid_at ASC
-    LIMIT $limit
-  `,
-
-  /** Entity timeline filtered by type */
-  GET_ENTITY_TIMELINE_BY_TYPE: `
-    MATCH (h:Entity)-[r:RELATES_TO]-(t:Entity)
-    WHERE h.text = $entityText AND h.type = $entityType
-    RETURN h.text AS headText, h.type AS headType,
-           t.text AS tailText, t.type AS tailType,
-           r.type AS relationType, r.confidence AS confidence,
-           r.fact AS fact, r.valid_at AS validAt, r.invalid_at AS invalidAt,
-           CASE WHEN r.invalid_at IS NULL THEN true ELSE false END AS isActive
-    ORDER BY r.valid_at ASC
-    LIMIT $limit
-  `,
-
-  /** Get entities mentioned by a speaker (via SAID relationship) */
-  GET_ENTITIES_BY_SPEAKER: `
-    MATCH (speaker:Entity {text: $speakerText, type: 'Person'})-[r:RELATES_TO]->(entity:Entity)
-    WHERE r.type = 'SAID' AND r.invalid_at IS NULL
-    RETURN entity.id AS id, entity.text AS text, entity.type AS type,
-           entity.confidence AS confidence, entity.relevanceScore AS relevanceScore,
-           entity.createdAt AS createdAt, entity.lastAccessedAt AS lastAccessedAt,
-           r.fact AS fact
-    ORDER BY entity.relevanceScore DESC
-    LIMIT $limit
-  `,
-
-  /** Search entities by sampleId prefix (provenance filter) */
-  SEARCH_ENTITIES_BY_SOURCE: `
-    MATCH (n:Entity)
-    WHERE any(sid IN coalesce(n.sampleIds, []) WHERE sid STARTS WITH $sourcePrefix)
-    RETURN n.id AS id, n.text AS text, n.type AS type,
-           n.confidence AS confidence, n.relevanceScore AS relevanceScore,
-           n.createdAt AS createdAt, n.lastAccessedAt AS lastAccessedAt
-    ORDER BY n.relevanceScore DESC
-    LIMIT $limit
-  `,
-
-  /** Relevance-weighted search: entities above relevance threshold accessed since a time */
-  SEARCH_BY_RELEVANCE: `
-    MATCH (n:Entity)
-    WHERE n.relevanceScore >= $minRelevance
-      AND n.lastAccessedAt >= $since
-    RETURN n.id AS id, n.text AS text, n.type AS type,
-           n.confidence AS confidence, n.relevanceScore AS relevanceScore,
-           n.createdAt AS createdAt, n.lastAccessedAt AS lastAccessedAt
-    ORDER BY n.relevanceScore DESC
-    LIMIT $limit
-  `,
-
-  // --- Vector Search (FalkorDB native HNSW) ---
-
-  /** Vector similarity search on Entity using FalkorDB native HNSW index */
-  SEARCH_ENTITIES_BY_VECTOR: `
-    CALL db.idx.vector.queryNodes('Entity', 'embedding', $k, vecf32($queryVec))
-    YIELD node, score
-    RETURN node.id AS id, node.text AS text, node.type AS type,
-           node.confidence AS confidence, node.relevanceScore AS relevanceScore,
-           node.createdAt AS createdAt, node.lastAccessedAt AS lastAccessedAt,
-           node.sampleIds AS sampleIds, score
-  `,
-
-  /** Vector similarity search on RELATES_TO fact embeddings */
-  SEARCH_FACTS_BY_VECTOR: `
-    CALL db.idx.vector.queryEdges('RELATES_TO', 'fact_embedding', $k, vecf32($queryVec))
-    YIELD edge, score
-    MATCH (h:Entity)-[edge]->(t:Entity)
-    RETURN h.text AS headText, h.type AS headType,
-           t.text AS tailText, t.type AS tailType,
-           edge.type AS relationType, edge.confidence AS confidence,
-           edge.fact AS fact, edge.valid_at AS validAt, edge.invalid_at AS invalidAt,
-           score
-    ORDER BY score ASC
-  `,
-
-  // --- ABOUT Edge Operations (Entity → Code Node bridge) ---
-  // Individual CREATE_ABOUT_* templates replaced by
-  // KnowledgeOperationsImpl.buildCreateAboutQuery() (QUAL.11)
-
   /** Get all ABOUT edges for a knowledge entity (entity → code nodes) */
   GET_ABOUT_FOR_ENTITY: `
     MATCH (e:Entity)-[r:ABOUT]->(t)
     WHERE e.text = $entityText AND e.type = $entityType
-    RETURN e.text AS entityText, e.type AS entityType,
+      AND ($project IS NULL OR coalesce(e.scope,-1) IN [-1, $project])
+    RETURN e.text AS entityText, e.type AS entityType, e.id AS entityId, CASE WHEN coalesce(e.scope,-1)=-1 THEN '' ELSE e.scope END AS project, t.id AS targetId,
            labels(t)[0] AS targetLabel,
            CASE
              WHEN t:File THEN t.filePath
@@ -814,9 +563,16 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
   @trace()
   async createEntity(entity: KnowledgeEntity): Promise<string> {
     const now = Date.now();
-    const id = entity.id ?? deriveEntityId(entity.text, entity.type);
-    const sampleIds = [entity.sampleId ?? 'unknown'];
+    const id = entity.id ?? deriveEntityId(entity.text, entity.type, entity.project);
+    const scope = entity.project || -1;
+    if (!entity.text || !entity.type || !id) throw new Error('Entity id, text and type must be nonempty');
 
+    if (entity.id) {
+      const conflict = await this.client.roQuery(
+        `MATCH (e:Entity {id:$id}) WHERE e.text<>$text OR e.type<>$type OR coalesce(e.scope,-1)<>$scope RETURN e.id LIMIT 1`,
+        { params: { id, text: entity.text, type: entity.type, scope } });
+      if (conflict.data.length) throw new Error('Entity id is already assigned to another key');
+    }
     // Atomic upsert via MERGE (QUAL.2 — eliminates check-then-insert race)
     const result = await this.client.query<{ id: string }>(
       KG_CYPHER.UPSERT_ENTITY,
@@ -827,13 +583,14 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
           type: entity.type,
           confidence: entity.confidence ?? 1.0,
           now,
-          sampleIds,
+          scope, sampleId: entity.sampleId ?? 'unknown', ...trust(entity),
           properties: entity.properties ? JSON.stringify(entity.properties) : '{}',
         } as QueryParams,
       }
     );
 
-    const entityId = result.data[0]?.id ?? id;
+    const entityId = result.data[0]?.id;
+    if (!entityId) throw new Error('Entity id is already assigned to another key');
 
     // Set embedding separately (vecf32() can't be used inside MERGE ON CREATE SET)
     if (entity.embedding) {
@@ -843,7 +600,7 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
           params: {
             text: entity.text,
             type: entity.type,
-            embedding: entity.embedding,
+            scope, embedding: entity.embedding,
           } as QueryParams,
         }
       );
@@ -853,79 +610,81 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
   }
 
   @trace()
-  async searchEntities(query: {
-    type?: string;
-    textContains?: string;
-    limit?: number;
-  }): Promise<EntitySearchResult[]> {
-    const limit = query.limit ?? 50;
-
-    let cypher: string;
-    let params: QueryParams;
-
-    if (query.type && query.textContains) {
-      cypher = KG_CYPHER.SEARCH_ENTITIES_BY_TYPE_AND_TEXT;
-      params = { type: query.type, textContains: query.textContains, limit };
-    } else if (query.type) {
-      cypher = KG_CYPHER.SEARCH_ENTITIES_BY_TYPE;
-      params = { type: query.type, limit };
-    } else if (query.textContains) {
-      cypher = KG_CYPHER.SEARCH_ENTITIES_BY_TEXT;
-      params = { textContains: query.textContains, limit };
-    } else {
-      cypher = KG_CYPHER.SEARCH_ALL_ENTITIES;
-      params = { limit };
-    }
-
-    const result = await this.client.roQuery<EntitySearchResult>(cypher, { params });
-    return result.data;
+  async searchEntities(query: EntityFilter): Promise<EntitySearchResult[]> {
+    return this.findEntities(query);
   }
 
-  // --- Relationship CRUD ---
+  private async findEntities(q: EntityFilter, vector?: number[]): Promise<EntitySearchResult[]> {
+    const conditions: string[] = [];
+    const params: QueryParams = { limit: q.limit ?? 50 };
+    if (q.type) { conditions.push('n.type=$type'); params.type = q.type; }
+    if (q.textContains) { conditions.push('n.text CONTAINS $text'); params.text = q.textContains; }
+    if (q.project !== undefined) { conditions.push("coalesce(n.scope,-1) IN [-1, $project]"); params.project = q.project; }
+    if (q.source) { conditions.push(`any(s IN ${sources('n.sampleIds')} WHERE s STARTS WITH $source)`); params.source = q.source; }
+    if (q.minRelevance !== undefined) { conditions.push('n.relevanceScore >= $min'); params.min = q.minRelevance; }
+    if (q.since !== undefined) { conditions.push('n.lastAccessedAt >= $since'); params.since = q.since; }
+    let match = 'MATCH (n:Entity)';
+    let extra = ', n.embedding AS embedding';
+    let order = 'n.relevanceScore DESC';
+    if (vector) {
+      params.vector = vector;
+      order = 'score ASC';
+      if (!conditions.length && q.at === undefined) {
+        match = "CALL db.idx.vector.queryNodes('Entity','embedding',$limit,vecf32($vector)) YIELD node,score WITH node AS n,score";
+        extra = ', score';
+      } else {
+        conditions.push('n.embedding IS NOT NULL');
+        extra = ', vec.cosineDistance(n.embedding,vecf32($vector)) AS score';
+      }
+    }
+    if (q.at !== undefined) {
+      match += '-[r:RELATES_TO]-(other:Entity)';
+      conditions.push(activeFact());
+      if (q.project !== undefined) conditions.push("coalesce(other.scope,-1) IN [-1, $project]");
+      params.now = q.at;
+    }
+    const where = conditions.length ? ' WHERE ' + conditions.join(' AND ') : '';
+    return (await this.client.roQuery<EntitySearchResult>(
+      `${match}${where} ${q.at !== undefined ? 'WITH DISTINCT n' : ''}
+       RETURN ${ENTITY_FIELDS}${extra} ORDER BY ${order} LIMIT $limit`, { params },
+    )).data;
+  }
 
   @trace()
   async createRelationship(rel: KnowledgeRelationship): Promise<void> {
     const now = Date.now();
-    const sampleId = rel.sampleId ?? 'unknown';
-
-    // Convert ISO forgetAfter to epoch ms for storage (null if not provided or invalid)
-    const forgetAfterMs = rel.forgetAfter != null
-      ? (() => { const t = new Date(rel.forgetAfter!).getTime(); return isNaN(t) ? null : t; })()
-      : null;
-
-    // Atomic upsert — idempotent CREATE (guarded by NOT EXISTS) + unconditional UPDATE (QUAL.2)
-    await this.client.query(KG_CYPHER.UPSERT_RELATIONSHIP_CREATE, {
-      params: {
-        headText: rel.headText,
-        headType: rel.headType,
-        tailText: rel.tailText,
-        tailType: rel.tailType,
-        relType: rel.type,
-        confidence: rel.confidence ?? 1.0,
-        fact: rel.fact ?? null,
-        factEmbedding: rel.factEmbedding ?? null,
-        validAt: rel.validAt ?? now,
-        invalidAt: rel.invalidAt ?? null,
-        now,
-        expiredAt: null,
-        forgetAfter: forgetAfterMs,
-        forgetReason: rel.forgetReason ?? null,
-        sampleIds: [sampleId],
-        properties: rel.properties ? JSON.stringify(rel.properties) : '{}',
-      } as QueryParams,
-    });
-
-    // Always update sample tracking (idempotent — adds sampleId to list)
-    await this.client.query(KG_CYPHER.UPSERT_RELATIONSHIP_UPDATE, {
-      params: {
-        headText: rel.headText,
-        headType: rel.headType,
-        tailText: rel.tailText,
-        tailType: rel.tailType,
-        relType: rel.type,
-        sampleId,
-      },
-    });
+    const validAt = rel.validAt === undefined ? now : rel.validAt;
+    const vector = rel.factEmbedding ?? null;
+    if (vector) {
+      const indexes = await this.client.roQuery<{options: {fact_embedding?: {dimension: number}}}>(
+        "CALL db.indexes() YIELD label, options WHERE label='RELATES_TO' RETURN options",
+      );
+      const dim = indexes.data.find(row => row.options?.fact_embedding)?.options.fact_embedding?.dimension;
+      if (!vector.length || !vector.every(Number.isFinite) || (dim && dim !== vector.length)) {
+        throw new Error(`Invalid fact vector size or values, expected ${dim ?? 'finite numbers'}`);
+      }
+    }
+    const forgetAfter = rel.forgetAfter == null ? null : Date.parse(rel.forgetAfter);
+    if ([validAt, rel.invalidAt, forgetAfter].some(v => v != null && !Number.isSafeInteger(v))) throw new Error('Invalid fact date');
+    if (validAt != null && rel.invalidAt != null && rel.invalidAt < validAt) throw new Error('Invalid validity interval');
+    const endpoints = {
+      headText: rel.headText, headType: rel.headType, headProject: rel.headProject || -1,
+      tailText: rel.tailText, tailType: rel.tailType, tailProject: rel.tailProject || -1,
+    };
+    const result = await this.client.query(KG_CYPHER.WRITE_FACT, { params: {
+      ...endpoints, ...trust(rel), now, validAt, at: validAt ?? now, invalidAt: rel.invalidAt ?? null,
+      correction: rel.correction ?? false, relType: rel.type, confidence: rel.confidence ?? 1,
+      fact: rel.fact ?? null, vector, forgetAfter, forgetReason: rel.forgetReason ?? null,
+      sampleId: rel.sampleId ?? 'unknown', hasSource: !!rel.sampleId, source: rel.source ?? rel.sampleId ?? null,
+      turnId: rel.turnId ?? null, properties: JSON.stringify(rel.properties ?? {}),
+    } });
+    if (!result.data.length) {
+      const matches = await this.client.roQuery<{text: string; project: string}>(
+        `MATCH (e:Entity) WHERE (e.text=$headText AND e.type=$headType) OR (e.text=$tailText AND e.type=$tailType)
+         RETURN e.text AS text, CASE WHEN coalesce(e.scope,-1)=-1 THEN '' ELSE e.scope END AS project`, { params: endpoints });
+      const names = matches.data.map(m => `${m.text} (${m.project || 'shared'})`);
+      throw new Error(`Missing or ambiguous endpoint${rel.correction ? ' or no assertion to correct' : ''} for ${rel.headText} -> ${rel.tailText}. Available: ${names.join(', ') || 'none'}`);
+    }
   }
 
   @trace()
@@ -934,149 +693,110 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
     headType: string,
     tailText: string,
     tailType: string,
-    relationType: string,
+    relationType: string, headProject = '', tailProject = '', expectedFact?: string | null,
   ): Promise<boolean> {
     const now = Date.now();
     const result = await this.client.query<{ type: string }>(
       KG_CYPHER.INVALIDATE_RELATIONSHIP,
       {
-        params: { headText, headType, tailText, tailType, relType: relationType, now },
+        params: { headText, headType, tailText, tailType, relType: relationType, now, headProject: headProject || -1, tailProject: tailProject || -1, checkFact: expectedFact !== undefined, expectedFact: expectedFact ?? null },
       }
     );
     return result.data.length > 0;
   }
 
   @trace()
-  async getRelationships(query: {
-    entityText?: string;
-    entityType?: string;
-    relationType?: string;
-    limit?: number;
-    includeInvalidated?: boolean;
-    includeExpired?: boolean;
-  }): Promise<RelationshipResult[]> {
-    const limit = query.limit ?? 50;
-    const includeInvalidated = query.includeInvalidated ?? false;
-    const includeExpired = query.includeExpired ?? false;
-    const now = Date.now();
-
-    let cypher: string;
-    let params: QueryParams;
-
-    if (query.entityText) {
-      if (includeInvalidated) {
-        // History mode: includes invalidated (superseded) and expired facts
-        cypher = KG_CYPHER.GET_RELATIONSHIPS_ALL;
-        params = { entityText: query.entityText, limit };
-      } else if (includeExpired) {
-        // Include expired but still exclude invalidated
-        cypher = KG_CYPHER.GET_RELATIONSHIPS_INCLUDE_EXPIRED;
-        params = { entityText: query.entityText, limit };
-      } else {
-        // Default: exclude invalidated AND expired
-        cypher = KG_CYPHER.GET_RELATIONSHIPS;
-        params = { entityText: query.entityText, limit, now };
-      }
-    } else if (query.relationType) {
-      cypher = KG_CYPHER.GET_RELATIONSHIPS_BY_TYPE;
-      params = { relationType: query.relationType, limit };
-    } else if (query.entityType) {
-      cypher = KG_CYPHER.GET_RELATIONSHIPS_BY_ENTITY_TYPE;
-      params = { entityType: query.entityType, limit };
-    } else {
-      cypher = KG_CYPHER.GET_ALL_RELATIONSHIPS;
-      params = { limit };
-    }
-
-    const result = await this.client.roQuery<RelationshipResult>(cypher, { params });
-    return result.data;
+  async getRelationships(query: RelationshipFilter): Promise<RelationshipResult[]> {
+    return this.facts(query);
   }
 
-  // --- Batch Import ---
-
-  @trace()
-  async importEntitiesAndRelationships(
-    entities: KnowledgeEntity[],
-    relationships: KnowledgeRelationship[],
-    sampleId: string
-  ): Promise<{ entities: number; relationships: number }> {
-    const now = Date.now();
-    const BATCH_SIZE = 50; // UNWIND batch size — tuned for FalkorDB query limits
-
-    // Step 1: Batch upsert entities via UNWIND (QUAL.3)
-    for (let i = 0; i < entities.length; i += BATCH_SIZE) {
-      const batch = entities.slice(i, i + BATCH_SIZE);
-      const entityParams = batch.map(e => ({
-        text: e.text,
-        type: e.type,
-        id: e.id ?? deriveEntityId(e.text, e.type),
-        confidence: e.confidence ?? 1.0,
-        sampleId: e.sampleId ?? sampleId,
-        properties: e.properties ? JSON.stringify(e.properties) : '{}',
-      }));
-
-      await this.client.query(KG_CYPHER.BATCH_UPSERT_ENTITIES, {
-        params: { entities: entityParams, now } as QueryParams,
-      });
-
-      // Set embeddings separately (vecf32 constraint)
-      const withEmbeddings = batch
-        .filter(e => e.embedding != null)
-        .map(e => ({ text: e.text, type: e.type, embedding: e.embedding! }));
-
-      if (withEmbeddings.length > 0) {
-        await this.client.query(KG_CYPHER.BATCH_SET_ENTITY_EMBEDDINGS, {
-          params: { items: withEmbeddings } as QueryParams,
-        });
+  private async facts<T extends RelationshipResult>(
+    q: RelationshipFilter, mode: 'current' | 'timeline' | 'point' | 'established' | 'superseded' = 'current',
+    vector?: number[], range?: { from: number; to: number },
+  ): Promise<T[]> {
+    const params: QueryParams = { now: q.at ?? Date.now(), limit: q.limit ?? 50 };
+    const where: string[] = [];
+    let match = '(h:Entity)-[r:RELATES_TO]->(t:Entity)';
+    const endpoint = (node: string): string => [
+      q.entityText && node + '.text=$entityText', q.entityType && node + '.type=$entityType',
+    ].filter(Boolean).join(' AND ');
+    if (q.entityText || q.entityType) {
+      params.entityText = q.entityText ?? null;
+      params.entityType = q.entityType ?? null;
+      if (q.direction === 'outgoing') where.push(endpoint('h'));
+      else if (q.direction === 'incoming') where.push(endpoint('t'));
+      else {
+        match = '(n:Entity)-[r:RELATES_TO]-(other:Entity)';
+        where.push(endpoint('n'));
       }
     }
-
-    // Step 2: Batch upsert relationships via UNWIND (QUAL.3)
-    for (let i = 0; i < relationships.length; i += BATCH_SIZE) {
-      const batch = relationships.slice(i, i + BATCH_SIZE);
-      const relParams = batch.map(r => {
-        const forgetAfterMs = r.forgetAfter != null
-          ? (() => { const t = new Date(r.forgetAfter!).getTime(); return isNaN(t) ? null : t; })()
-          : null;
-        return {
-          headText: r.headText,
-          headType: r.headType,
-          tailText: r.tailText,
-          tailType: r.tailType,
-          relType: r.type,
-          confidence: r.confidence ?? 1.0,
-          fact: r.fact ?? null,
-          validAt: r.validAt ?? now,
-          invalidAt: r.invalidAt ?? null,
-          forgetAfter: forgetAfterMs,
-          forgetReason: r.forgetReason ?? null,
-          sampleId: r.sampleId ?? sampleId,
-          properties: r.properties ? JSON.stringify(r.properties) : '{}',
-        };
-      });
-
-      // Conditional CREATE (idempotent — NOT EXISTS guard)
-      await this.client.query(KG_CYPHER.BATCH_UPSERT_RELATIONSHIPS, {
-        params: { rels: relParams, now } as QueryParams,
-      });
-
-      // Update sample tracking on all matched edges
-      await this.client.query(KG_CYPHER.BATCH_UPDATE_RELATIONSHIP_SAMPLES, {
-        params: { rels: relParams } as QueryParams,
-      });
+    if (q.relationType) { where.push('r.type=$kind'); params.kind = q.relationType; }
+    if (q.source) { where.push(`any(s IN ${sources('r.sampleIds')} WHERE s STARTS WITH $source)`); params.source = q.source; }
+    if (q.project !== undefined) {
+      params.project = q.project;
+      for (const node of match.startsWith('(n:') ? ['n','other'] : ['h','t']) where.push(`coalesce(${node}.scope,-1) IN [-1, $project]`);
     }
+    let order = '';
+    let extra = '';
+    if (range) {
+      const field = mode === 'established' ? 'r.valid_at' : 'r.invalid_at';
+      where.push(`${field} >= $from AND ${field} <= $to`);
+      Object.assign(params, range);
+      extra = `, '${mode}' AS change`;
+    } else if (mode === 'timeline') {
+      extra = `, (${activeFact()}) AS isActive`;
+      order = 'ORDER BY r.valid_at ASC, r.created_at ASC';
+    } else if (!q.includeInvalidated) {
+      where.push(q.includeExpired ? '(r.valid_at IS NULL OR r.valid_at <= $now) AND (r.invalid_at IS NULL OR r.invalid_at > $now)' : activeFact());
+      if (mode === 'point') order = 'ORDER BY r.valid_at DESC';
+    }
+    if (vector) {
+      where.push('r.fact_embedding IS NOT NULL');
+      params.vector = vector;
+      extra = ', vec.cosineDistance(r.fact_embedding,vecf32($vector)) AS score';
+      order = 'ORDER BY score ASC';
+    }
+    if (vector) { params.k = params.limit!; delete params.limit; }
+    const directed = match.startsWith('(n:') ? 'WITH DISTINCT r, startNode(r) AS h, endNode(r) AS t' : '';
+    const query = `MATCH ${match} ${where.length ? 'WHERE '+where.join(' AND ') : ''} ${directed}
+      RETURN ${FACT_FIELDS}${extra} ${order} LIMIT ${vector ? '$k' : '$limit'}`;
+    return (await this.client.roQuery<T>(query, { params })).data;
+  }
 
-    return { entities: entities.length, relationships: relationships.length };
+  @trace()
+  async importEntitiesAndRelationships(entities: KnowledgeEntity[], relationships: KnowledgeRelationship[], sampleId: string): Promise<ImportResult> {
+    const outcomes: NonNullable<ImportResult['outcomes']> = [];
+    let nodes = 0;
+    let edges = 0;
+    for (const [index, entity] of entities.entries()) {
+      try {
+        const id = await this.createEntity({ ...entity, sampleId: entity.sampleId ?? sampleId });
+        outcomes.push({ kind: 'entity', index, stored: true, id });
+        nodes++;
+      } catch (error) {
+        outcomes.push({ kind: 'entity', index, stored: false, error: toErrorMessage(error) });
+      }
+    }
+    for (const [index, rel] of relationships.entries()) {
+      try {
+        await this.createRelationship({ ...rel, sampleId: rel.sampleId ?? sampleId });
+        outcomes.push({ kind: 'relationship', index, stored: true });
+        edges++;
+      } catch (error) {
+        outcomes.push({ kind: 'relationship', index, stored: false, error: toErrorMessage(error) });
+      }
+    }
+    return { entities: nodes, relationships: edges, outcomes };
   }
 
   // --- Temporal Memory ---
 
   @trace()
-  async touchEntity(text: string, type: string): Promise<boolean> {
+  async touchEntity(text: string, type: string, project?: string): Promise<boolean> {
     const now = Date.now();
     const result = await this.client.query<{ id: string }>(
       KG_CYPHER.TOUCH_ENTITY,
-      { params: { text, type, now } }
+      { params: { text, type, now, project: project ?? null } }
     );
     return result.data.length > 0;
   }
@@ -1139,125 +859,53 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
   // --- Speaker Queries ---
 
   @trace()
-  async getEntitiesBySpeaker(speakerText: string, limit: number = 50): Promise<Array<EntitySearchResult & { fact?: string | null }>> {
-    const result = await this.client.roQuery<EntitySearchResult & { fact: string | null }>(
-      KG_CYPHER.GET_ENTITIES_BY_SPEAKER,
-      { params: { speakerText, limit } },
-    );
-    return result.data;
-  }
-
-  // --- Fact Search ---
-
-  @trace()
-  async searchFactsByVector(embedding: number[], limit: number = 10): Promise<FactSearchResult[]> {
-    try {
-      const result = await this.client.roQuery<FactSearchResult>(
-        KG_CYPHER.SEARCH_FACTS_BY_VECTOR,
-        { params: { queryVec: embedding, k: limit } },
-      );
-      return result.data;
-    } catch {
-      // If fact_embedding vector index doesn't exist or has no data, return empty
-      return [];
-    }
-  }
-
-  // --- Provenance ---
-
-  @trace()
-  async searchEntitiesBySource(sourcePrefix: string, limit: number = 50): Promise<EntitySearchResult[]> {
-    const result = await this.client.roQuery<EntitySearchResult>(
-      KG_CYPHER.SEARCH_ENTITIES_BY_SOURCE,
-      { params: { sourcePrefix, limit } },
-    );
-    return result.data;
-  }
-
-  // --- Temporal Queries ---
-
-  @trace()
-  async queryAtPointInTime(timestamp: number): Promise<TemporalQueryResult[]> {
-    const result = await this.client.roQuery<TemporalQueryResult>(
-      KG_CYPHER.QUERY_AT_POINT_IN_TIME,
-      { params: { timestamp, limit: 100 } },
-    );
-    return result.data;
-  }
-
-  @trace()
-  async queryChangesInRange(from: number, to: number): Promise<TemporalChangeResult[]> {
-    // Run both queries and merge results
-    const [established, superseded] = await Promise.all([
-      this.client.roQuery<TemporalChangeResult>(
-        KG_CYPHER.QUERY_ESTABLISHED_IN_RANGE,
-        { params: { from, to } },
-      ),
-      this.client.roQuery<TemporalChangeResult>(
-        KG_CYPHER.QUERY_SUPERSEDED_IN_RANGE,
-        { params: { from, to } },
-      ),
-    ]);
-
-    // Merge and sort by timestamp (validAt for established, invalidAt for superseded)
-    const all = [...established.data, ...superseded.data];
-    all.sort((a, b) => {
-      const timeA = a.change === 'established' ? (a.validAt ?? 0) : (a.invalidAt ?? 0);
-      const timeB = b.change === 'established' ? (b.validAt ?? 0) : (b.invalidAt ?? 0);
-      return timeA - timeB;
+  async getEntitiesBySpeaker(speakerText: string, limit = 50, filter: RelationshipFilter = {}): Promise<Array<EntitySearchResult & { fact?: string | null }>> {
+    const mentions = await this.getRelationships({ ...filter, entityText: speakerText, direction: 'outgoing', relationType: 'SAID', limit });
+    if (!mentions.length) return [];
+    const result = await this.client.roQuery<EntitySearchResult>(`MATCH (n:Entity) WHERE n.id IN $ids RETURN ${ENTITY_FIELDS}`,
+      { params: { ids: mentions.map(m => m.tailId) } });
+    const byId = new Map(result.data.map(e => [e.id,e]));
+    return mentions.flatMap(m => {
+      const entity = byId.get(m.tailId ?? '');
+      return entity ? [{ ...entity, fact: m.fact, source: m.source ?? m.sampleIds?.[0], turnId: m.turnId, validAt: m.validAt }] : [];
     });
-    return all;
   }
 
-  @trace()
-  async getEntityTimeline(entityText: string, entityType?: string): Promise<TimelineEntry[]> {
-    if (entityType) {
-      const result = await this.client.roQuery<TimelineEntry>(
-        KG_CYPHER.GET_ENTITY_TIMELINE_BY_TYPE,
-        { params: { entityText, entityType, limit: 200 } },
-      );
-      return result.data;
-    }
-    const result = await this.client.roQuery<TimelineEntry>(
-      KG_CYPHER.GET_ENTITY_TIMELINE,
-      { params: { entityText, limit: 200 } },
-    );
-    return result.data;
-  }
-
-  @trace()
-  async searchByRelevance(opts: {
-    minRelevance?: number;
-    since?: number;
-    limit?: number;
-  }): Promise<EntitySearchResult[]> {
-    const result = await this.client.roQuery<EntitySearchResult>(
-      KG_CYPHER.SEARCH_BY_RELEVANCE,
-      {
-        params: {
-          minRelevance: opts.minRelevance ?? 0.5,
-          since: opts.since ?? 0,
-          limit: opts.limit ?? 50,
-        },
-      },
-    );
-    return result.data;
-  }
-
-  // --- Vector Search ---
-
-  @trace()
-  async searchEntitiesByVector(embedding: number[], limit: number = 10): Promise<EntitySearchResult[]> {
+  async searchFactsByVector(embedding: number[], limit = 10, filter: RelationshipFilter = {}): Promise<FactSearchResult[]> {
     try {
-      const result = await this.client.roQuery<EntitySearchResult & { score: number }>(
-        KG_CYPHER.SEARCH_ENTITIES_BY_VECTOR,
-        { params: { queryVec: embedding, k: limit } }
-      );
-      return result.data;
-    } catch {
-      // If vector index doesn't exist or has no data, return empty
-      return [];
+      return await this.facts<FactSearchResult>({ ...filter, limit }, 'current', embedding);
+    } catch (error) {
+      if (!filter?.source && /vector index not supported/i.test(String(error))) return [];
+      throw error;
     }
+  }
+
+  async searchEntitiesBySource(sourcePrefix: string, limit = 50, filter: EntityFilter = {}): Promise<EntitySearchResult[]> {
+    return this.findEntities({ ...filter, source: sourcePrefix, limit });
+  }
+
+  async queryAtPointInTime(timestamp: number, filter?: RelationshipFilter): Promise<TemporalQueryResult[]> {
+    return this.facts({ limit: 100, ...filter, at: timestamp }, 'point');
+  }
+
+  async queryChangesInRange(from: number, to: number, filter?: RelationshipFilter): Promise<TemporalChangeResult[]> {
+    const q = { limit: 2147483647, ...filter };
+    const all = (await Promise.all((['established','superseded'] as const).map(mode =>
+      this.facts<TemporalChangeResult>(q, mode, undefined, { from, to })))).flat();
+    const time = (r: TemporalChangeResult): number => (r.change === 'established' ? r.validAt : r.invalidAt) ?? 0;
+    return all.sort((a,b) => time(a)-time(b)).slice(0,q.limit);
+  }
+
+  async getEntityTimeline(entityText: string, entityType?: string, filter?: RelationshipFilter): Promise<TimelineEntry[]> {
+    return this.facts({ limit: 200, ...filter, entityText, entityType }, 'timeline');
+  }
+
+  async searchByRelevance(opts: EntityFilter): Promise<EntitySearchResult[]> {
+    return this.findEntities({ minRelevance: 0.5, since: 0, ...opts });
+  }
+
+  async searchEntitiesByVector(embedding: number[], limit = 10, filter?: EntityFilter): Promise<EntitySearchResult[]> {
+    return this.findEntities({ ...filter, limit }, embedding);
   }
 
   // --- ABOUT Edges (Entity → Code Node bridge) ---
@@ -1268,11 +916,15 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
   ]);
 
   /** Build ABOUT edge Cypher for a given target label */
-  private static buildCreateAboutQuery(label: string): string {
-    const matchProp = label === 'File' ? 't.filePath' : 't.name';
+  private static buildCreateAboutQuery(label: string, key: string): string {
+    const matchProp = label === 'File' ? 't.filePath' : key === 'id' ? 't.id' : 't.name';
     return `
-      MATCH (e:Entity), (t:${label})
-      WHERE e.text = $entityText AND e.type = $entityType AND ${matchProp} = $targetValue
+      MATCH (e:Entity)
+      WHERE e.text = $entityText AND e.type = $entityType AND coalesce(e.scope,-1)=$project
+      WITH collect(e) AS entities WHERE size(entities)=1
+      MATCH (t:${label}) WHERE ${matchProp} = $targetValue
+      WITH entities, collect(t) AS targets WHERE size(targets)=1
+      WITH entities[0] AS e, targets[0] AS t
       MERGE (e)-[r:ABOUT]->(t)
       ON CREATE SET r.confidence = $confidence, r.crossEncoderScore = $crossEncoderScore, r.method = $method, r.created_at = $createdAt
       ON MATCH SET r.confidence = CASE WHEN $confidence > r.confidence THEN $confidence ELSE r.confidence END, r.crossEncoderScore = $crossEncoderScore
@@ -1287,10 +939,10 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
         `Supported: ${[...KnowledgeOperationsImpl.VALID_ABOUT_LABELS].join(', ')}`);
     }
 
-    const cypher = KnowledgeOperationsImpl.buildCreateAboutQuery(input.targetLabel);
+    const cypher = KnowledgeOperationsImpl.buildCreateAboutQuery(input.targetLabel, input.targetKey);
     const result = await this.client.query<{ relType: string }>(cypher, {
       params: {
-        entityText: input.entityText,
+        entityText: input.entityText, project: input.project || -1,
         entityType: input.entityType,
         targetValue: input.targetValue,
         confidence: input.confidence,
@@ -1307,11 +959,11 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
   async getAboutEdgesForEntity(
     entityText: string,
     entityType: string,
-    limit = 50,
+    limit = 50, project?: string,
   ): Promise<AboutEdgeResult[]> {
     const result = await this.client.roQuery<AboutEdgeResult>(
       KG_CYPHER.GET_ABOUT_FOR_ENTITY,
-      { params: { entityText, entityType, limit } },
+      { params: { entityText, entityType, limit, project: project ?? null } },
     );
     return result.data;
   }
@@ -1323,8 +975,9 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
     canonicalText: string,
     canonicalType: string,
     duplicateText: string,
-    duplicateType: string,
+    duplicateType: string, scope = '',
   ): Promise<MergeEntitiesResult> {
+    const project = scope || -1;
     let transferredRelationships = 0;
     let transferredAboutEdges = 0;
     const errors: string[] = [];
@@ -1385,12 +1038,12 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
     // reports the true cardinality of each and the message names the
     // correct side.
     const cardinality = await this.client.query<{ dupCount: number; canonCount: number }>(`
-      OPTIONAL MATCH (dup:Entity { text: $dupText, type: $dupType })
-      OPTIONAL MATCH (canon:Entity { text: $canonText, type: $canonType })
+      OPTIONAL MATCH (dup:Entity { text: $dupText, type: $dupType }) WHERE coalesce(dup.scope,-1)=$project
+      OPTIONAL MATCH (canon:Entity { text: $canonText, type: $canonType }) WHERE coalesce(canon.scope,-1)=$project
       RETURN count(DISTINCT dup) AS dupCount, count(DISTINCT canon) AS canonCount
     `, {
       params: {
-        dupText: duplicateText, dupType: duplicateType,
+        dupText: duplicateText, dupType: duplicateType, project,
         canonText: canonicalText, canonType: canonicalType,
       },
     });
@@ -1414,23 +1067,14 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
       const outgoing = await this.client.query<{ count: number }>(`
         MATCH (dup:Entity { text: $dupText, type: $dupType })-[r:RELATES_TO]->(other:Entity)
         MATCH (canon:Entity { text: $canonText, type: $canonType })
-        WHERE other.text <> $canonText OR other.type <> $canonType
-        CREATE (canon)-[r2:RELATES_TO {
-          type: r.type,
-          confidence: r.confidence,
-          fact: r.fact,
-          valid_at: r.valid_at,
-          invalid_at: r.invalid_at,
-          created_at: r.created_at,
-          expired_at: r.expired_at,
-          sampleIds: r.sampleIds,
-          properties: r.properties
-        }]->(other)
+        WHERE coalesce(dup.scope,-1)=$project AND coalesce(canon.scope,-1)=$project
+        CREATE (canon)-[r2:RELATES_TO]->(other)
+        SET r2=properties(r)
         DELETE r
         RETURN count(r2) AS count
       `, {
         params: {
-          dupText: duplicateText, dupType: duplicateType,
+          dupText: duplicateText, dupType: duplicateType, project,
           canonText: canonicalText, canonType: canonicalType,
         },
       });
@@ -1447,23 +1091,14 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
       const incoming = await this.client.query<{ count: number }>(`
         MATCH (other:Entity)-[r:RELATES_TO]->(dup:Entity { text: $dupText, type: $dupType })
         MATCH (canon:Entity { text: $canonText, type: $canonType })
-        WHERE other.text <> $canonText OR other.type <> $canonType
-        CREATE (other)-[r2:RELATES_TO {
-          type: r.type,
-          confidence: r.confidence,
-          fact: r.fact,
-          valid_at: r.valid_at,
-          invalid_at: r.invalid_at,
-          created_at: r.created_at,
-          expired_at: r.expired_at,
-          sampleIds: r.sampleIds,
-          properties: r.properties
-        }]->(canon)
+        WHERE coalesce(dup.scope,-1)=$project AND coalesce(canon.scope,-1)=$project
+        CREATE (other)-[r2:RELATES_TO]->(canon)
+        SET r2=properties(r)
         DELETE r
         RETURN count(r2) AS count
       `, {
         params: {
-          dupText: duplicateText, dupType: duplicateType,
+          dupText: duplicateText, dupType: duplicateType, project,
           canonText: canonicalText, canonType: canonicalType,
         },
       });
@@ -1479,15 +1114,14 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
       const about = await this.client.query<{ count: number }>(`
         MATCH (dup:Entity { text: $dupText, type: $dupType })-[a:ABOUT]->(target)
         MATCH (canon:Entity { text: $canonText, type: $canonType })
-        CREATE (canon)-[a2:ABOUT {
-          confidence: a.confidence,
-          method: a.method
-        }]->(target)
+        WHERE coalesce(dup.scope,-1)=$project AND coalesce(canon.scope,-1)=$project
+        CREATE (canon)-[a2:ABOUT]->(target)
+        SET a2=properties(a)
         DELETE a
         RETURN count(a2) AS count
       `, {
         params: {
-          dupText: duplicateText, dupType: duplicateType,
+          dupText: duplicateText, dupType: duplicateType, project,
           canonText: canonicalText, canonType: canonicalType,
         },
       });
@@ -1534,12 +1168,12 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
     //     duplicate's edges, if any, had nowhere to go. Deleting it now would
     //     destroy them with no copy anywhere, so this is a hard failure.
     const existence = await this.client.query<{ dupCount: number; canonCount: number }>(`
-      OPTIONAL MATCH (dup:Entity { text: $dupText, type: $dupType })
-      OPTIONAL MATCH (canon:Entity { text: $canonText, type: $canonType })
+      OPTIONAL MATCH (dup:Entity { text: $dupText, type: $dupType }) WHERE coalesce(dup.scope,-1)=$project
+      OPTIONAL MATCH (canon:Entity { text: $canonText, type: $canonType }) WHERE coalesce(canon.scope,-1)=$project
       RETURN count(dup) AS dupCount, count(canon) AS canonCount
     `, {
       params: {
-        dupText: duplicateText, dupType: duplicateType,
+        dupText: duplicateText, dupType: duplicateType, project,
         canonText: canonicalText, canonType: canonicalType,
       },
     });
@@ -1562,9 +1196,11 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
 
     try {
       await this.client.query(`
-        MATCH (e:Entity { text: $text, type: $type })
+        MATCH (e:Entity { text: $text, type: $type }), (canon:Entity {text:$canonText,type:$canonType})
+        WHERE coalesce(e.scope,-1)=$project AND coalesce(canon.scope,-1)=$project AND NOT (e)--()
+        SET canon.sampleIds=${sources('coalesce(canon.sampleIds,[]) + coalesce(e.sampleIds,[])')}
         DETACH DELETE e
-      `, { params: { text: duplicateText, type: duplicateType } });
+      `, { params: { text: duplicateText, type: duplicateType, project, canonText: canonicalText, canonType: canonicalType } });
     } catch (error) {
       const message = toErrorMessage(error);
       logger.error(`mergeEntities ${mergeLabel}: transfers succeeded but deleting the duplicate failed: ${message}`);

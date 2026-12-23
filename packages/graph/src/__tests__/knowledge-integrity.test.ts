@@ -213,3 +213,31 @@ it('can read nested legacy sources without changing the stored record', async ()
   expect(await ops.searchEntitiesBySource('west')).toMatchObject([head]);
   expect(await stored()).toEqual(before);
 });
+
+it('orders backfills, replay, correction and concurrent evidence without overlapping intervals', async () => {
+  const dated = (validAt: number) => ({ ...edge, validAt, sampleId: String(validAt), fact: String(validAt) });
+  const result = await ops.importEntitiesAndRelationships([], [300, 100, 200, 100].map(dated), 'test');
+  expect(result.relationships).toBe(4);
+  expect(await ops.getEntityTimeline('Plan')).toMatchObject([
+    { validAt: 100, invalidAt: 200 }, { validAt: 200, invalidAt: 300 }, { validAt: 300, invalidAt: null },
+  ]);
+  await ops.createRelationship({ ...dated(200), correction: true, fact: 'corrected' });
+  expect(await ops.getEntityTimeline('Plan')).toEqual(expect.arrayContaining([
+    expect.objectContaining({ fact: '200', expiredAt: expect.any(Number) }),
+    expect.objectContaining({ fact: 'corrected', validAt: 200, invalidAt: 300 }),
+  ]));
+  await Promise.all(Array.from({ length: 10 }, (_, i) => ops.createRelationship({ ...dated(400), sampleId: 'source-' + i })));
+  await ops.createRelationship({ ...dated(300), validAt: 500 });
+  const results = await current();
+  expect(results).toMatchObject([{ fact: '400' }]);
+  expect(results[0]?.sampleIds).toHaveLength(10);
+});
+
+it('rejects collisions, unqualified endpoints and wrong vectors without adding edges', async () => {
+  for (const project of ['east','west']) await ops.createEntity({ ...head, text:'Window', project, id: project });
+  await expect(ops.createEntity({ ...head, id: 'east' })).rejects.toThrow(/id/);
+  await expect(ops.createRelationship({ ...edge, headText:'Window' })).rejects.toThrow(/east.*west|west.*east/);
+  const result = await ops.importEntitiesAndRelationships([], [{ ...edge, factEmbedding: [1,2] }], 'test');
+  expect(result.outcomes).toMatchObject([{ index: 0, stored: false, error: expect.stringContaining('vector') }]);
+  expect(await current()).toEqual([]);
+});

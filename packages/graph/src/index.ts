@@ -100,7 +100,7 @@ export { createOwnershipQuery, type OwnershipQuery } from './ownership-queries';
 
 // Knowledge graph exports (NLC merger)
 export {
-  createKnowledgeOperations,
+  createKnowledgeOperations, activeFact, sources as knowledgeSources, type EntityFilter, type RelationshipFilter, type ImportResult,
   type KnowledgeOperations,
   type KnowledgeEntity,
   type KnowledgeRelationship,
