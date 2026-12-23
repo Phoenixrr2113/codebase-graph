@@ -1,0 +1,215 @@
+import { beforeAll, beforeEach, expect, it } from 'vitest';
+import { useEmbeddedSandbox } from '../../../../scripts/__tests__/embedded-sandbox';
+import { createClient, type GraphClient } from '../client';
+import { createKnowledgeOperations, type KnowledgeOperations } from '../knowledge-operations';
+
+let db: GraphClient;
+let ops: KnowledgeOperations;
+useEmbeddedSandbox(async () => db?.close());
+beforeAll(async () => {
+  db = await createClient();
+  await db.ensureIndexes({ embeddingDim: 3 });
+  ops = createKnowledgeOperations(db);
+});
+
+const head = { text: 'Plan', type: 'Decision' };
+const tail = { text: 'Quartz', type: 'Technology' };
+const edge = {
+  headText: head.text, headType: head.type, tailText: tail.text, tailType: tail.type,
+  type: 'USES', fact: 'trial', sampleId: 'note-1', validAt: 100,
+};
+const current = () => ops.getRelationships({ entityText: head.text });
+const rows = async (query: string) => (await db.roQuery(query)).data;
+beforeEach(async () => {
+  await db.query('MATCH (n) DETACH DELETE n');
+  await ops.createEntity({ ...head, sampleId: 'note-1' });
+  await ops.createEntity(tail);
+});
+
+it('opens embedded storage and reads persisted identities without a server URL', async () => {
+  expect(db.storage.driver).toBe('falkordblite');
+  await db.close();
+  db = await createClient();
+  ops = createKnowledgeOperations(db);
+  expect(await ops.searchEntities({ type: head.type })).toMatchObject([{ id: 'Entity:Decision:Plan' }]);
+});
+
+it('keeps unscoped identity and shares a technology across sources', async () => {
+  expect(await ops.createEntity({ ...tail, id: 'alternate', sampleId: 'note-2' })).toBe('Entity:Technology:Quartz');
+  expect(await ops.searchEntities({ type: tail.type })).toHaveLength(1);
+});
+
+it('keeps project decisions separate even when titles match', async () => {
+  for (const project of ['east', 'west']) {
+    const decision = { text: 'Schedule', type: 'Decision', project, id: project, properties: { project } };
+    await ops.createEntity(decision);
+  }
+  expect(await rows("MATCH (n:Entity {text:'Schedule'}) RETURN n.id AS id, n.properties AS props ORDER BY id"))
+    .toEqual(['east', 'west'].map(project => ({ id: project, props: JSON.stringify({ project }) })));
+});
+
+it('retries one assertion without creating another edge', async () => {
+  await ops.createRelationship(edge);
+  await ops.createRelationship(edge);
+  expect(await current()).toMatchObject([{ fact: 'trial' }]);
+});
+
+it('supersedes a changed fact and keeps the previous interval', async () => {
+  await ops.createRelationship(edge);
+  await ops.createRelationship({ ...edge, fact: 'adopted', validAt: 200, sampleId: 'note-2' });
+  expect(await ops.queryAtPointInTime(199)).toMatchObject([{ fact: 'trial' }]);
+  expect.soft(await current()).toMatchObject([{ fact: 'adopted' }]);
+  expect(await ops.getEntityTimeline(head.text)).toMatchObject([
+    { fact: 'trial', invalidAt: 200 }, { fact: 'adopted', validAt: 200 },
+  ]);
+});
+
+it('reactivates without reopening the closed interval', async () => {
+  await ops.createRelationship(edge);
+  expect(await ops.invalidateRelationship(head.text, head.type, tail.text, tail.type, edge.type)).toBe(true);
+  expect(await current()).toEqual([]);
+  await ops.createRelationship({ ...edge, validAt: Date.now(), sampleId: 'note-2' });
+  expect.soft(await current()).toMatchObject([{ fact: 'trial' }]);
+  expect(await ops.getEntityTimeline(head.text)).toMatchObject([{ isActive: false }, { isActive: true }]);
+});
+
+it('does not count a batch row with an absent endpoint as stored', async () => {
+  const result = await ops.importEntitiesAndRelationships([], [{ ...edge, tailText: 'Missing' }], 'batch');
+  expect(await current()).toEqual([]);
+  expect(result.relationships).toBe(0);
+});
+
+it('finds a single source by prefix and excludes unrelated sources', async () => {
+  expect(await ops.searchEntitiesBySource('note-')).toMatchObject([head]);
+  expect(await ops.searchEntitiesBySource('absent')).toEqual([]);
+});
+
+it('appends flat entity sources and can search the second source', async () => {
+  await ops.createEntity({ ...head, sampleId: 'note-2' });
+  expect.soft(await rows("MATCH (e:Entity {text:'Plan'}) RETURN e.sampleIds AS ids"))
+    .toEqual([{ ids: ['note-1', 'note-2'] }]);
+  expect(await ops.searchEntitiesBySource('note-2')).toMatchObject([head]);
+});
+
+it.each(['direct', 'batch'])('records the first relationship source once via %s', async mode => {
+  if (mode === 'direct') await ops.createRelationship(edge);
+  else await ops.importEntitiesAndRelationships([], [edge], 'batch');
+  expect(await rows('MATCH ()-[r:RELATES_TO]->() RETURN r.sampleIds AS ids')).toEqual([{ ids: ['note-1'] }]);
+});
+
+const link = {
+  entityText: head.text, entityType: head.type, targetLabel: 'Function',
+  targetKey: 'name', targetValue: 'prepare', confidence: 1, method: 'manual' as const,
+};
+it('links an unambiguous function', async () => {
+  await db.query("CREATE (:Function {name:'prepare', filePath:'east.ts'})");
+  expect(await ops.createAboutEdge(link)).toBe(true);
+  expect(await ops.getAboutEdgesForEntity(head.text, head.type)).toHaveLength(1);
+});
+
+it('declines an ambiguous function name without creating links', async () => {
+  await db.query("UNWIND ['east.ts','west.ts'] AS p CREATE (:Function {name:'prepare',filePath:p})");
+  expect.soft(await ops.createAboutEdge(link)).toBe(false);
+  expect(await ops.getAboutEdgesForEntity(head.text, head.type)).toEqual([]);
+});
+
+it('honors the start and invalidation boundaries in historical lookup', async () => {
+  await ops.createRelationship({ ...edge, invalidAt: 200 });
+  expect(await ops.queryAtPointInTime(99)).toEqual([]);
+  expect(await ops.queryAtPointInTime(100)).toHaveLength(1);
+  expect(await ops.queryAtPointInTime(200)).toEqual([]);
+});
+
+it('hides a scheduled fact until its start', async () => {
+  await ops.createRelationship({ ...edge, validAt: Date.now() + 86400000 });
+  expect(await current()).toEqual([]);
+});
+
+it('hides forgotten facts by default and preserves explicit history', async () => {
+  await ops.createRelationship({ ...edge, forgetAfter: new Date(200).toISOString() });
+  expect(await current()).toEqual([]);
+  expect(await ops.getRelationships({ entityText: head.text, includeExpired: true })).toHaveLength(1);
+});
+
+it.each(['forget_after', 'expired_at'])('respects %s in historical queries and timeline status', async field => {
+  await ops.createRelationship(edge);
+  await db.query(`MATCH ()-[r:RELATES_TO]->() SET r.${field} = 200`);
+  expect(await ops.queryAtPointInTime(199)).toHaveLength(1);
+  expect.soft(await ops.queryAtPointInTime(200)).toEqual([]);
+  expect(await ops.getEntityTimeline(head.text)).toMatchObject([{ isActive: false }]);
+});
+
+it('applies forgetting to relation-only reads too', async () => {
+  await ops.createRelationship({ ...edge, forgetAfter: new Date(200).toISOString() });
+  expect(await ops.getRelationships({ relationType: edge.type })).toEqual([]);
+});
+
+it('keeps the direction of an outgoing match', async () => {
+  await ops.createRelationship(edge);
+  expect(await current()).toMatchObject([{ headText: head.text, tailText: tail.text }]);
+});
+
+it('includes incoming matches in their stored direction', async () => {
+  await ops.createRelationship(edge);
+  expect(await ops.getRelationships({ entityText: tail.text })).toMatchObject([
+    { headText: head.text, tailText: tail.text },
+  ]);
+});
+
+it('does not reverse incoming relationships in a timeline', async () => {
+  await ops.createRelationship(edge);
+  expect(await ops.getEntityTimeline(tail.text)).toMatchObject([{ headText: head.text, tailText: tail.text }]);
+});
+
+it('intersects entity and relationship filters', async () => {
+  await ops.createRelationship(edge);
+  await ops.createRelationship({ ...edge, type: 'REQUIRES' });
+  expect(await ops.getRelationships({ entityText: head.text, relationType: 'USES' }))
+    .toMatchObject([{ relationType: 'USES' }]);
+});
+
+it.each(['direct', 'batch'])('persists the supplied %s fact vector', async mode => {
+  const input = { ...edge, factEmbedding: [1, 0, 0] };
+  if (mode === 'direct') await ops.createRelationship(input);
+  else expect(await ops.importEntitiesAndRelationships([], [input], 'batch')).toMatchObject({ relationships: 1 });
+  expect(await current()).toMatchObject([{ fact: 'trial' }]);
+  expect(await rows('MATCH ()-[r:RELATES_TO]->() RETURN vec.euclideanDistance(r.fact_embedding,vecf32([1,0,0])) AS distance'))
+    .toEqual([{ distance: 0 }]);
+});
+
+it('preserves expiry and fact vectors when moving a relationship during a merge', async () => {
+  await ops.createEntity({ text: 'Schedule', type: head.type });
+  await ops.createRelationship({
+    ...edge, factEmbedding: [1, 0, 0], forgetAfter: new Date(200).toISOString(), forgetReason: 'deadline',
+  });
+  const metadata = () => rows(`
+    MATCH ()-[r:RELATES_TO]->() RETURN r.forget_after AS deadline, r.forget_reason AS reason,
+      vec.euclideanDistance(r.fact_embedding,vecf32([1,0,0])) AS distance
+  `);
+  const before = await metadata();
+  expect(before).toEqual([{ deadline: 200, reason: 'deadline', distance: 0 }]);
+  expect(await ops.mergeEntities('Schedule', head.type, head.text, head.type)).toMatchObject({ deleted: true });
+  expect(await metadata()).toEqual(before);
+});
+
+it('keeps scoped batch endpoints distinct while linking to one shared technology', async () => {
+  const decisions = ['east', 'west'].map(project => ({
+    text: 'Schedule', type: 'Decision', project, id: project, properties: { project },
+  }));
+  const links = decisions.map(d => ({
+    ...edge, headText: d.text, headProject: d.project, sampleId: d.project, fact: d.project,
+  }));
+  await ops.importEntitiesAndRelationships(decisions, links, 'batch');
+  expect(await rows(`
+    MATCH (d:Entity)-[r:RELATES_TO]->(t:Entity)
+    RETURN d.id AS project, r.fact AS fact, t.id AS technology ORDER BY project
+  `)).toEqual(decisions.map(d => ({ project: d.project, fact: d.project, technology: 'Entity:Technology:Quartz' })));
+});
+
+it('can read nested legacy sources without changing the stored record', async () => {
+  await db.query("MATCH (n:Entity {text:'Plan'}) SET n.sampleIds = ['east',['west','west']]");
+  const stored = () => rows("MATCH (n:Entity {text:'Plan'}) RETURN n.sampleIds AS ids");
+  const before = await stored();
+  expect(await ops.searchEntitiesBySource('west')).toMatchObject([head]);
+  expect(await stored()).toEqual(before);
+});

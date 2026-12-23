@@ -1,0 +1,137 @@
+import { execFileSync } from 'node:child_process';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { beforeAll, beforeEach, expect, it, vi } from 'vitest';
+import { type GraphClient } from '@codegraph/graph';
+import { useEmbeddedSandbox } from '../../../../scripts/__tests__/embedded-sandbox';
+import { getGraphClient, closeGraphClient } from '../graphClient';
+import { getKnowledgeOps, resetKnowledgeOps } from '../knowledgeClient';
+import { knowledgeService } from '../knowledgeService';
+import { indexProject, indexSingleFile } from '../indexer';
+import { WatchService } from '../watchService';
+
+let db: GraphClient;
+useEmbeddedSandbox(async () => {
+  resetKnowledgeOps();
+  await closeGraphClient();
+});
+beforeAll(async () => {
+  db = await getGraphClient();
+  await getKnowledgeOps();
+});
+beforeEach(async () => {
+  await db.query('MATCH (n) DETACH DELETE n');
+});
+
+it('refreshes relevance only on typed ordinary recall', async () => {
+  await knowledgeService.storeEntity('Plan', 'Decision');
+  await db.query('MATCH (e:Entity) SET e.relevanceScore = 0.5, e.lastAccessedAt = 1');
+  const stats = async () => (await db.roQuery(
+    'MATCH (e:Entity) RETURN e.accessCount AS count, e.relevanceScore AS score, e.lastAccessedAt AS touched',
+  )).data;
+  await knowledgeService.recall('Plan');
+  expect(await stats()).toEqual([{ count: 1, score: 0.5, touched: 1 }]);
+  await knowledgeService.recall('Plan', { type: 'Decision' });
+  expect(await stats()).toMatchObject([{ count: 2, score: 0.6, touched: expect.any(Number) }]);
+  expect(await stats()).not.toMatchObject([{ touched: 1 }]);
+});
+
+function git(root: string, ...args: string[]): string {
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('GIT_')));
+  return execFileSync('git', ['-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', ...args],
+    { cwd: root, env, encoding: 'utf8' }).trim();
+}
+
+function commit(root: string, message: string): string {
+  git(root, 'add', '.');
+  git(root, 'commit', '-qm', message);
+  return git(root, 'rev-parse', 'HEAD');
+}
+
+async function refresh(root: string, force = false): Promise<void> {
+  const result = await indexProject(root, { client: db, embeddings: false, force, concurrency: 1 });
+  expect(result.success, result.errorMessages.join('\n')).toBe(true);
+  expect(result.stats.errors).toBe(0);
+}
+
+const initial = 'export function prepare() { return 1; }\n';
+async function project(name: string): Promise<string> {
+  const root = process.cwd() + '/' + name;
+  await mkdir(root);
+  git(root, 'init', '-q');
+  await writeFile(root + '/item.ts', initial);
+  return root;
+}
+
+const functions = async () => (await db.roQuery<{ name: string; id: string }>(
+  'MATCH (f:Function) RETURN f.name AS name, f.id AS id ORDER BY name',
+)).data;
+
+it.each([false, true])('retains manual links across refresh with force=%s', async force => {
+  const root = await project('links-' + String(force));
+  commit(root, 'Add item');
+  await refresh(root);
+  const before = await functions();
+  expect(before).toEqual([{ name: 'prepare', id: expect.stringMatching(/^sym:v1:/) }]);
+  const ops = await getKnowledgeOps();
+  await ops.createEntity({ text: 'Plan', type: 'Decision' });
+  expect(await ops.createAboutEdge({
+    entityText: 'Plan', entityType: 'Decision', targetLabel: 'Function',
+    targetKey: 'name', targetValue: 'prepare', method: 'manual', confidence: 0.8,
+  })).toBe(true);
+  const links = async () => (await db.roQuery(`
+    MATCH (:Entity {text:'Plan'})-[r:ABOUT]->(f:Function)
+    RETURN f.id AS id, r.method AS method, r.confidence AS confidence, r.created_at AS created
+  `)).data;
+  const saved = await links();
+  expect(saved).toMatchObject([{ id: before[0]!.id, method: 'manual', confidence: 0.8 }]);
+  await writeFile(root + '/item.ts', '\n' + initial);
+  await refresh(root, force);
+  expect(await functions()).toEqual(before);
+  expect(await ops.searchEntities({ type: 'Decision' })).toHaveLength(1);
+  expect(await links()).toEqual(saved);
+});
+
+it.each(['prepare', 'finish'])('attributes %s to the commit that added the declaration', async name => {
+  const root = await project('history-' + name);
+  const first = commit(root, 'Add item');
+  await writeFile(root + '/item.ts', initial + 'export function finish() { return 2; }\n');
+  const second = commit(root, 'Add finish');
+  await refresh(root);
+  const rows = (await db.roQuery<{ name: string; hash: string }>(`
+    MATCH (f:Function)-[:INTRODUCED_IN]->(c:Commit) RETURN f.name AS name, c.hash AS hash
+  `)).data;
+  expect(rows.filter(row => row.name === name)).toEqual([{ name, hash: name === 'prepare' ? first : second }]);
+});
+
+it('watches known files and picks up new files and commits on project refresh', async () => {
+  const root = await project('watch');
+  commit(root, 'Add item');
+  await refresh(root);
+  const events: string[] = [];
+  const watcher = new WatchService({
+    projectPath: root, processInitial: true,
+    onFileChanged: async path => {
+      const result = await indexSingleFile(path, root, db, false);
+      if (result.success) events.push(path);
+      return result;
+    },
+  });
+  const names = async () => (await functions()).map(f => f.name);
+  const commits = async () => (await db.roQuery('MATCH (c:Commit) RETURN c.hash AS hash')).data;
+  let latest: string;
+  try {
+    await watcher.start();
+    await vi.waitFor(() => expect(events).toContain(root + '/item.ts'), { timeout: 5000 });
+    await writeFile(root + '/new.ts', 'export function extra() { return 3; }\n');
+    await writeFile(root + '/item.ts', initial + 'export function finish() { return 2; }\n');
+    latest = commit(root, 'Add functions');
+    await vi.waitFor(async () => expect(await names()).toContain('finish'), { timeout: 5000 });
+    expect(await names()).toEqual(['finish', 'prepare']);
+    expect(await commits()).not.toContainEqual({ hash: latest });
+  } finally {
+    await watcher.stop();
+  }
+  await refresh(root);
+  expect(await names()).toEqual(['extra', 'finish', 'prepare']);
+  expect(await commits()).toContainEqual({ hash: latest });
+});
