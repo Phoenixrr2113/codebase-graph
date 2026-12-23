@@ -14,7 +14,7 @@ Within one process, run one project index at a time for each resolved root path.
 
 ## Maintenance
 
-Changes go through review and the checks in [CI](.github/workflows/ci.yml). Keep dependency upgrades compatible with the [published manifest](packages/npm-package/lib/package-metadata.mjs). Check both the workspace and a fresh npm consumer because workspace overrides do not reach installed packages. Exercise the packed server and dashboard before merging distribution changes.
+Changes go through review and the checks in [CI](.github/workflows/ci.yml). Keep dependency upgrades compatible with the [published manifest](packages/npm-package/lib/package-metadata.mjs). Check both the workspace and a fresh npm consumer because workspace overrides do not reach installed packages. Exercise the packed server and dashboard before merging distribution changes. Include the failed step’s reply in smoke diagnostics and redact credentials.
 
 The npm bundle includes Cheerio. Keep the [domutils compatibility patch](patches/domutils@4.1.2.patch) while cheerio-select and css-select rely on its `isTag` export. Check HTML extraction from the packed bundle when changing this dependency.
 

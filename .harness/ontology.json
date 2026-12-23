@@ -29,7 +29,7 @@
         "on": "2026-12-23",
         "by": "script",
         "sources": {
-          "contract.md": "2a2fbe38df3f",
+          "contract.md": "21d5ef8ee054",
           "README.md": "f8716d9b8bc6",
           "apps/web/app/layout.tsx": "048eeaaccfef",
           "apps/web/components/landing/hero-section.tsx": "c437014d6173",
@@ -143,7 +143,7 @@
       "id": "checks",
       "term": "Release checks",
       "group": "Project",
-      "meaning": "CI checks production dependencies and the npm consumer tree independently, then tests the packed installation on supported runners.",
+      "meaning": "CI checks production dependencies and the npm consumer tree independently, then tests the packed installation on supported runners. Smoke failures show the redacted reply.",
       "setBy": [
         ".github/workflows/ci.yml",
         "scripts/release/audit-consumer-tree.mjs",
@@ -152,6 +152,7 @@
         "packages/npm-package/__tests__/package-metadata.test.ts",
         ".github/workflows/release.yml",
         "scripts/release/installed-package-smoke.mjs",
+        "scripts/release/__tests__/smoke-package.test.ts",
         "scripts/release/validate-package.mjs"
       ],
       "relations": [
@@ -171,11 +172,12 @@
           "scripts/release/smoke-package.mjs": "2750f47d2bc8",
           "packages/npm-package/__tests__/package-metadata.test.ts": "6c7cf1cd94b4",
           ".github/workflows/release.yml": "587ddec87550",
-          "scripts/release/installed-package-smoke.mjs": "bb2e08ac4344",
+          "scripts/release/installed-package-smoke.mjs": "8575a86b4dc9",
+          "scripts/release/__tests__/smoke-package.test.ts": "9a676663b7cc",
           "scripts/release/validate-package.mjs": "6d998b88ee46"
         },
-        "meaning": "814210a86675",
-        "structure": "9d60496c526a"
+        "meaning": "9bc337aaa539",
+        "structure": "82b6a043a973"
       }
     }
   ],

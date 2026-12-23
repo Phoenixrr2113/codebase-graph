@@ -51,7 +51,29 @@ export function createInstalledEnvironment({
   return { environment, expectsEmbeddedServer };
 }
 
+// The installed smoke runs one step at a time. Keep only its reply, never the
+// child environment or a dump of the server logs.
+let stepReply;
+
+function redact(text) {
+  return text
+    .replace(/(\b[a-z][a-z0-9+.-]*:\/\/)[^/\s@]+@/gi, '$1[redacted]@')
+    .replace(/\b(?:Bearer|Basic)\s+[^\s",]+/gi, '[redacted]')
+    .replace(/(\b[\w.-]*(?:password|passwd|token|secret|api[_-]?key|authorization|cookie|credential|private[_-]?key)[\w.-]*["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s&,;]+)/gi, '$1[redacted]');
+}
+
+export function formatSmokeFailure(error, reply) {
+  const message = redact(error instanceof Error ? error.message : String(error));
+  if (reply === undefined) return message;
+  const detail = JSON.stringify(reply, (key, value) => {
+    if (/password|passwd|token|secret|api[_-]?key|authorization|cookie|credential|private[_-]?key/i.test(key)) return '[redacted]';
+    return typeof value === 'string' ? redact(value) : value;
+  });
+  return `${message}\nReply: ${detail.slice(0, 4000)}`;
+}
+
 function pass(label) {
+  stepReply = undefined;
   process.stdout.write(`PASS ${label}\n`);
 }
 
@@ -60,11 +82,13 @@ function requireCondition(condition, message) {
 }
 
 function parseToolJson(result, label) {
+  stepReply = result;
   requireCondition(result.isError !== true, `${label} returned an MCP error`);
   const text = result.content.find((item) => item.type === 'text')?.text;
   requireCondition(typeof text === 'string', `${label} did not return text content`);
   try {
-    return JSON.parse(text);
+    stepReply = JSON.parse(text);
+    return stepReply;
   } catch {
     throw new Error(`${label} returned invalid JSON`);
   }
@@ -106,15 +130,18 @@ async function stopChild(child) {
 }
 
 async function requestJson(baseUrl, path, options = {}) {
+  stepReply = undefined;
   const response = await fetch(`${baseUrl}${path}`, options);
   const text = await response.text();
   let body;
   try {
     body = JSON.parse(text);
   } catch {
-    throw new Error(`${path} returned non-JSON HTTP ${response.status}: ${text.slice(0, 200)}`);
+    stepReply = text;
+    throw new Error(`${path} returned non-JSON HTTP ${response.status}`);
   }
-  requireCondition(response.status === 200, `${path} expected HTTP 200, received ${response.status}: ${text.slice(0, 300)}`);
+  stepReply = body;
+  requireCondition(response.status === 200, `${path} expected HTTP 200, received ${response.status}`);
   return body;
 }
 
@@ -180,6 +207,7 @@ async function closeMcp(session) {
 }
 
 async function mcpCall(session, name, args) {
+  stepReply = undefined;
   return parseToolJson(await session.client.callTool({ name, arguments: args }), `${name} tool`);
 }
 
@@ -221,6 +249,7 @@ async function runUnsupported(environment) {
 
     const rootResponse = await fetch(`${dashboard.baseUrl}/`);
     const rootHtml = await rootResponse.text();
+    stepReply = { status: rootResponse.status, html: rootHtml };
     requireCondition(rootResponse.status === 200 && rootHtml.includes('id="root"'), 'unsupported dashboard root did not boot');
     pass('unsupported dashboard root returns 200');
 
@@ -264,10 +293,12 @@ async function runBasic(environment, expectsEmbeddedServer) {
 
     const rootResponse = await fetch(`${dashboard.baseUrl}/`);
     const rootHtml = await rootResponse.text();
+    stepReply = { status: rootResponse.status, html: rootHtml };
     requireCondition(rootResponse.status === 200 && rootHtml.includes('id="root"'), 'dashboard root asset document was unavailable');
     const assetPath = rootHtml.match(/\/assets\/[A-Za-z0-9._-]+\.js/)?.[0];
     requireCondition(typeof assetPath === 'string', 'dashboard root referenced no built JavaScript asset');
     const assetResponse = await fetch(`${dashboard.baseUrl}${assetPath}`);
+    stepReply = { status: assetResponse.status, assetPath };
     requireCondition(assetResponse.status === 200, `dashboard asset returned HTTP ${assetResponse.status}`);
     pass('dashboard root and built JavaScript asset return 200');
 
@@ -296,11 +327,13 @@ async function runBasic(environment, expectsEmbeddedServer) {
   let mcp = await startMcp(environment);
   try {
     const serverVersion = mcp.client.getServerVersion();
+    stepReply = serverVersion;
     requireCondition(serverVersion?.name === 'codegraph-mcp-server', 'MCP initialize returned the wrong server identity');
     pass('MCP initialize succeeds over installed binary stdio');
 
     const tools = (await mcp.client.listTools()).tools.map((tool) => tool.name).sort();
-    requireCondition(JSON.stringify(tools) === JSON.stringify(expectedTools), `MCP tools/list returned ${JSON.stringify(tools)}`);
+    stepReply = tools;
+    requireCondition(JSON.stringify(tools) === JSON.stringify(expectedTools), 'MCP tools/list returned unexpected tools');
     pass('MCP tools/list exposes all five tools');
 
     const status = await mcpCall(mcp, 'codebase', { action: 'status' });
@@ -409,7 +442,7 @@ async function runLocal(environment) {
     });
     requireCondition(
       indexed.parsed === true && indexed.stats?.embedded > 0,
-      `local provider did not create embeddings: ${JSON.stringify(indexed)}\n${dashboard.output().slice(-4_000)}`,
+      'local provider did not create embeddings',
     );
     requireCondition(/Local embedding model load progress\./.test(dashboard.output()), 'cold local-provider output contained no download progress');
     pass('cold local provider prints download progress');
@@ -455,7 +488,7 @@ const launchedDirectly = launchedScriptPath !== undefined
 
 if (launchedDirectly) {
   main().catch((error) => {
-    const message = error instanceof Error ? error.message : String(error);
+    const message = formatSmokeFailure(error, stepReply);
     process.stdout.write(`FAIL installed package ${mode} smoke: ${message}\n`);
     process.exitCode = 1;
   });
