@@ -30,13 +30,13 @@ The public npm package is `@agntk/codegraph-mcp`. Version `0.1.0` provides the `
 - Extracts functions, classes, interfaces, variables, types, imports, calls, and other relationships.
 - Stores project facts with `valid_at` and `invalid_at` timestamps for point-in-time queries.
 - Supports first-class TypeScript, JavaScript, Python, Go, Rust, and Markdown parsing, with generic tree-sitter support for additional languages.
-- Runs with embedded FalkorDBLite on Linux x64 and Apple silicon macOS, or an external FalkorDB service on any supported Node.js platform. Apple silicon requires Homebrew `libomp` and `openssl@3` runtime libraries.
+- Runs with embedded FalkorDBLite on Linux x64 and Apple silicon macOS, or an external FalkorDB service on any supported Node.js platform.
 - Explores exact graph totals in Files or Symbols view with most-connected-first windows, Previous/Next paging, append-style loading, in-place neighbor expansion, and a Files-view toggle for unresolved external modules.
 - Exposes `analyze`, `codebase`, `knowledge`, `query`, and `search` MCP tools.
 
 ## Choose how to start
 
-Red Pushpin requires Node.js 20 or newer. The npm commands below install the public `@agntk/codegraph-mcp` package from the registry.
+Red Pushpin requires Node.js 22 or newer. The npm commands below install the public `@agntk/codegraph-mcp` package from the registry.
 
 ### Agent-first with MCP
 
@@ -85,15 +85,17 @@ The dashboard and MCP server are separate entry points. They can run at the same
 
 ## Platform and storage
 
+> **Upgrading from 0.1.0?** The embedded engine changed from Redis to Valkey. Valkey could not open our old graph (RDB format 12). Do not assume 0.1.0 can reopen a graph used by the new engine. Stop all Red Pushpin processes and copy the database folder before upgrading. To rebuild, set `CODEGRAPH_DB_PATH` to a new empty folder and run a full reindex.
+
 | Platform | Default driver | Prerequisites | Configuration |
 | --- | --- | --- | --- |
-| Linux x64 | Embedded FalkorDBLite | Node.js 20 or newer | No database configuration when the embedded package is available |
-| macOS Apple silicon | Embedded FalkorDBLite | Node.js 20 or newer, `brew install libomp openssl@3` | No database configuration when the libraries and embedded package are available |
-| macOS Intel | External FalkorDB | Node.js 20 or newer | Set the external variables below |
-| Windows x64 | External FalkorDB | Node.js 20 or newer | Set the external variables below |
-| Linux arm64 and other platforms | External FalkorDB | Node.js 20 or newer | Set the external variables below |
+| Linux x64 | Embedded FalkorDBLite | Node.js 22 or newer | No database configuration when the embedded package is available |
+| macOS Apple silicon | Embedded FalkorDBLite | Node.js 22 or newer | No database configuration when the embedded package is available |
+| macOS Intel | External FalkorDB | Node.js 22 or newer | Set the external variables below |
+| Windows x64 | External FalkorDB | Node.js 22 or newer | Set the external variables below |
+| Linux arm64 and other platforms | External FalkorDB | Node.js 22 or newer | Set the external variables below |
 
-An explicit `CODEGRAPH_DRIVER` always wins. Without it, a configured `FALKORDB_URL` or `FALKORDB_HOST` selects external FalkorDB. Otherwise Red Pushpin selects embedded FalkorDBLite on Linux x64, or on Apple silicon macOS when its native libraries are present, and falls back to external FalkorDB if the embedded package cannot load. All other platforms default to external FalkorDB.
+An explicit `CODEGRAPH_DRIVER` always wins. Without it, a configured `FALKORDB_URL` or `FALKORDB_HOST` selects external FalkorDB. Otherwise Red Pushpin selects embedded FalkorDBLite on Linux x64 and Apple silicon macOS, and falls back to external FalkorDB if the embedded package cannot load. All other platforms default to external FalkorDB.
 
 `CODEGRAPH_DATA_DIR` defaults to `~/.codegraph`; the MCP project configuration is stored at `~/.codegraph/mcp-context.json`. Embedded database storage separately defaults to `<current working directory>/.codegraph/falkordb`. If the resolved path is too long for a Unix socket or contains whitespace or single or double quotes, Red Pushpin uses `~/.codegraph/graphs/<12-hex-digest>` instead. If the home path also contains whitespace or quotes, set `CODEGRAPH_DB_PATH` to a short absolute path without those characters. Set `CODEGRAPH_DATA_DIR` to a writable directory for MCP configuration, and set `CODEGRAPH_DB_PATH` to a writable directory for embedded database files.
 
@@ -195,7 +197,7 @@ pnpm release:check
 ```
 
 See [CONTRIBUTING.md](CONTRIBUTING.md) for the pull request workflow and required evidence.
-FalkorDBLite's Linux x64 and Apple silicon macOS binaries are installed with the workspace dependencies. Apple silicon also requires Homebrew `libomp` and `openssl@3`.
+FalkorDBLite's Linux x64 and Apple silicon macOS binaries are installed with the workspace dependencies.
 
 ## Packages
 

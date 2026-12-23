@@ -13,8 +13,8 @@ const platforms = [
   {
     icon: Apple,
     title: "Apple silicon macOS",
-    status: "Embedded with native libraries",
-    copy: "Install Homebrew libomp and openssl@3. The remaining embedded server and module binaries ship with the platform package.",
+    status: "Embedded by default",
+    copy: "The platform package includes Valkey and the FalkorDB module. No separate database installation is required.",
   },
   {
     icon: Database,

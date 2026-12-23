@@ -191,7 +191,7 @@ query({ cypher: "MATCH (f:Function) WHERE f.name CONTAINS $name RETURN f.name, f
 
 ## Environment
 
-- **Graph DB**: Embedded FalkorDBLite on Linux x64 and Apple silicon macOS. Apple silicon requires Homebrew `libomp` and `openssl@3`. Other platforms use external FalkorDB.
+- **Graph DB**: Embedded FalkorDBLite on Linux x64 and Apple silicon macOS. Other platforms use external FalkorDB.
 - **Storage concurrency**: One database server runs per data directory. A second Red Pushpin process attaches to it.
 - **Search**: Local 768-dimension embeddings are the no-key default. Voyage and OpenRouter require their provider keys. `none` is the explicit structural-only option.
 - **Embedding migration**: A provider, model, or dimension switch requires an explicit re-embed migration or a full reindex.

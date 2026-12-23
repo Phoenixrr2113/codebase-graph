@@ -27,12 +27,12 @@ Tasks B and C deliberately do not synthesize Cypher. Structural traversal is ava
 
 ## Requirements
 
-- Node.js 20 or newer
+- Node.js 22 or newer
 - Workspace dependencies installed from the repository root
 - Git for cloning pinned code corpora
 - Provider credentials or local services required by the particular adapter being run
 
-FalkorDBLite uses the platform binaries installed with the workspace. It does not require a separate `redis-server` installation. Keep temporary result paths short on macOS because embedded storage uses a Unix socket; `/tmp/cgbench-results` is a suitable location.
+FalkorDBLite uses the platform binaries installed with the workspace. It does not require a separate `valkey-server` installation. Keep temporary result paths short on macOS because embedded storage uses a Unix socket; `/tmp/cgbench-results` is a suitable location.
 
 ## Validate the harness
 

@@ -4,9 +4,9 @@ Private workspace package for Red Pushpin storage drivers, graph operations, rea
 
 ## Driver selection
 
-`createClient()` accepts an explicit `falkordblite` or `falkordb` driver. Without an explicit driver, configured external connection variables select FalkorDB. Otherwise Red Pushpin selects embedded FalkorDBLite on Linux x64 and Apple silicon macOS when its native requirements and package are available, then falls back to external FalkorDB.
+`createClient()` accepts an explicit `falkordblite` or `falkordb` driver. Without an explicit driver, configured external connection variables select FalkorDB. Otherwise Red Pushpin selects embedded FalkorDBLite on Linux x64 and Apple silicon macOS when the package is available, then falls back to external FalkorDB.
 
-Embedded platform packages bundle both `redis-server` and the FalkorDB module binary. Users do not install a separate Redis server for FalkorDBLite. Apple silicon macOS requires Homebrew `libomp` and `openssl@3`; Linux x64 has no additional database runtime prerequisite.
+Embedded platform packages bundle both `valkey-server` and the FalkorDB module binary. Users do not install a separate database server for FalkorDBLite.
 
 External FalkorDB remains available through `FALKORDB_URL` or host and port settings for unsupported embedded platforms and managed services.
 
