@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 
 import { spawn } from 'node:child_process';
-import { existsSync, realpathSync } from 'node:fs';
+import { realpathSync } from 'node:fs';
 import { readdir, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -22,15 +22,9 @@ const dashboardBin = join(packageDirectory, 'bin', 'codegraph-dashboard.mjs');
 export function supportsInstalledEmbeddedPlatform({
   platform = process.platform,
   architecture = process.arch,
-  fileExists = existsSync,
 } = {}) {
-  if (platform === 'linux' && architecture === 'x64') return true;
-  if (platform !== 'darwin' || architecture !== 'arm64') return false;
-  return [
-    '/opt/homebrew/opt/libomp/lib/libomp.dylib',
-    '/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib',
-    '/opt/homebrew/opt/openssl@3/lib/libcrypto.3.dylib',
-  ].every(fileExists);
+  return (platform === 'linux' && architecture === 'x64')
+    || (platform === 'darwin' && architecture === 'arm64');
 }
 
 export function createInstalledEnvironment({

@@ -297,15 +297,7 @@ describe('smoke helpers', () => {
       platform: 'darwin',
       architecture: 'arm64',
       environment: {},
-      fileExists: () => true,
     })).toBe('basic');
-    expect(resolveInstalledSmokeMode({
-      requestedMode: 'basic',
-      platform: 'darwin',
-      architecture: 'arm64',
-      environment: {},
-      fileExists: () => false,
-    })).toBe('unsupported');
   });
 
   it('requires the complete five-tool public surface', () => {
