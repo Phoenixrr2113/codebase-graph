@@ -51,6 +51,7 @@ function waitForMessage(
 ): Promise<WorkerMessage> {
   return new Promise((resolvePromise, reject) => {
     let stderr = '';
+    let closed: WorkerMessage | undefined;
     child.stderr?.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
     const timer = setTimeout(() => {
       reject(new Error(`Timed out waiting for ${expectedType}. stderr: ${stderr}`));
@@ -63,6 +64,12 @@ function waitForMessage(
         return;
       }
       if (message.type === expectedType) {
+        // Cleanup checks exitCode. An acknowledgement alone still leaves a
+        // window for it to send another close to a worker that is exiting.
+        if (message.type === 'closed') {
+          closed = message;
+          return;
+        }
         clearTimeout(timer);
         child.off('message', onMessage);
         resolvePromise(message);
@@ -71,6 +78,10 @@ function waitForMessage(
     child.on('message', onMessage);
     child.once('exit', (code, signal) => {
       clearTimeout(timer);
+      if (closed && code === 0 && signal === null) {
+        resolvePromise(closed);
+        return;
+      }
       reject(new Error(`Worker exited before ${expectedType}: code=${code} signal=${signal}. stderr: ${stderr}`));
     });
   });
@@ -107,6 +118,16 @@ describeIfAvailable('FalkorDBLite data-path ownership', () => {
     dataPaths.push(path);
     return path;
   }
+
+  it('finishes worker shutdown before cleanup can close it again', async () => {
+    const dataPath = await freshDataPath('cg-close-');
+    const worker = spawnWorker(dataPath);
+    children.push(worker);
+    await waitForMessage(worker, 'ready');
+    await closeWorker(worker);
+    expect(worker.exitCode).toBe(0);
+    await closeWorker(worker);
+  });
 
   it('attaches a second process to the owner and exposes the same graph', async () => {
     const dataPath = await freshDataPath('cg-owner-probe-ab-');
