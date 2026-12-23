@@ -9,6 +9,8 @@ naturalRoutes.post('/api/query/natural', async (c) => {
   try {
     const body = await c.req.json();
     const question = body.question as string;
+    if (body.project !== undefined && typeof body.project !== 'string') return c.json({ error: 'Invalid project' }, 400);
+    const project: string | undefined = body.project;
     if (!question) return c.json({ error: 'question field is required' }, 400);
 
     const useCot = body.mode === 'cot' || question.includes('why') || question.includes('how') || question.length > 80;
@@ -17,7 +19,7 @@ naturalRoutes.post('/api/query/natural', async (c) => {
     if (useCot) {
       // Complex question → Chain-of-Thought iterative search
       const result = await cotSearch(question, client, {
-        searchScope: 'all',
+        searchScope: 'all', project,
         limit: 10,
       });
 
@@ -25,7 +27,7 @@ naturalRoutes.post('/api/query/natural', async (c) => {
         question,
         routedTo: 'chain-of-thought',
         results: result.results.map(r => ({
-          name: r.name,
+          id: r.id, project: r.project, name: r.name, origin: r.properties?.origin, verification: r.properties?.verification,
           type: r.type,
           source: r.source,
           score: r.score,
@@ -40,7 +42,7 @@ naturalRoutes.post('/api/query/natural', async (c) => {
 
     // Simple question → unified search (code + knowledge)
     const result = await unifiedSearch(question, client, {
-      searchScope: 'all',
+      searchScope: 'all', project,
       limit: 15,
     });
 
@@ -48,7 +50,7 @@ naturalRoutes.post('/api/query/natural', async (c) => {
       question,
       routedTo: 'unified-search',
       results: result.results.map(r => ({
-        name: r.name,
+        id: r.id, project: r.project, name: r.name, origin: r.properties?.origin, verification: r.properties?.verification,
         type: r.type,
         source: r.source,
         score: r.score,

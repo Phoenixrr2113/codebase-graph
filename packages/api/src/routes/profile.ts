@@ -27,7 +27,7 @@ export interface CodebaseProfile {
   dynamic: {
     /** lastModified is the File node's ISO 8601 timestamp string, not epoch millis. */
     recentFiles: Array<{ filePath: string; lastModified: string }>;
-    recentEntities: Array<{ text: string; type: string; createdAt: number }>;
+    recentEntities: Array<{ id: string; project: string; text: string; type: string; createdAt: number }>;
   };
 }
 
@@ -224,7 +224,9 @@ export async function getProfile(
     service
       .query(
         `MATCH (e:Entity)
-         RETURN e.text AS text, e.type AS type, e.createdAt AS createdAt
+         RETURN e.id AS id, CASE WHEN coalesce(e.scope,-1)=-1 THEN '' ELSE e.scope END AS project,
+                coalesce(e.origin,'unknown') AS origin, coalesce(e.verification,'unknown') AS verification,
+                e.text AS text, e.type AS type, e.createdAt AS createdAt
          ORDER BY e.createdAt DESC LIMIT $limit`,
         params,
       )
@@ -244,7 +246,7 @@ export async function getProfile(
     },
     dynamic: {
       recentFiles: recentFilesRes.data as Array<{ filePath: string; lastModified: string }>,
-      recentEntities: recentEntitiesRes.data as Array<{ text: string; type: string; createdAt: number }>,
+      recentEntities: recentEntitiesRes.data as Array<{ id: string; project: string; text: string; type: string; createdAt: number }>,
     },
   };
 }

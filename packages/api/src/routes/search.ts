@@ -1,4 +1,5 @@
 import { Hono } from 'hono';
+import { codePathFilter } from '@codegraph/graph';
 import { codeGraphService, getGraphClient } from '@codegraph/core';
 import { getKnownNodeLabels } from '../graph-labels.js';
 import { safeErrorMessage } from '../safe-error.js';
@@ -167,6 +168,8 @@ searchRoutes.get('/api/search', async (c) => {
       return c.json({ error: SEARCH_LIMIT_ERROR }, 400);
     }
     const scope = c.req.query('scope');
+    const project = c.req.query('project');
+    const paths = scope && scope !== 'all' ? [scope] : [];
     const types = c.req.query('types');
 
     // Only pay for a label-discovery round trip when a type filter was
@@ -197,7 +200,8 @@ searchRoutes.get('/api/search', async (c) => {
       }
     }
 
-    const opts: { limit: number; scope?: string } = { limit };
+    const opts: { limit: number; scope?: string; project?: string } = { limit };
+    if (project) opts.project = project;
     if (scope) opts.scope = scope;
 
     // Try vector search first (requires embeddings)
@@ -251,6 +255,9 @@ searchRoutes.get('/api/search', async (c) => {
     const rows = await client.roQuery<{
       id: string;
       name: string;
+      project?: string;
+      origin?: string;
+      verification?: string;
       nodeType: string;
       filePath: string | null;
       startLine: number | null;
@@ -260,9 +267,13 @@ searchRoutes.get('/api/search', async (c) => {
       `MATCH (n)
        WHERE (${typeFilter})
          AND n.id IS NOT NULL
-         AND (toLower(n.name) CONTAINS toLower($q) OR toLower(n.filePath) CONTAINS toLower($q))
+         ${paths.length ? `AND (n:Entity OR ${codePathFilter('n')})` : ''}
+         ${project ? 'AND (NOT n:Entity OR coalesce(n.scope,-1) IN [-1,$project])' : ''}
+         AND (toLower(coalesce(n.name,n.text)) CONTAINS toLower($q) OR toLower(n.filePath) CONTAINS toLower($q))
        RETURN n.id AS id,
-              n.name AS name,
+              coalesce(n.name,n.text) AS name,
+              CASE WHEN coalesce(n.scope,-1)=-1 THEN '' ELSE n.scope END AS project,
+              coalesce(n.origin,'unknown') AS origin, coalesce(n.verification,'unknown') AS verification,
               labels(n)[0] AS nodeType,
               n.filePath AS filePath,
               n.startLine AS startLine,
@@ -270,7 +281,7 @@ searchRoutes.get('/api/search', async (c) => {
               n.isExported AS isExported
        ORDER BY CASE WHEN toLower(n.name) = toLower($q) THEN 0 ELSE 1 END, n.name
        LIMIT $limit`,
-      { params: { q: query, limit } },
+      { params: { q: query, limit, ...(paths.length ? { paths } : {}), ...(project ? { project } : {}) } },
     );
 
     const durationMs = Date.now() - start;
@@ -283,6 +294,7 @@ searchRoutes.get('/api/search', async (c) => {
       results: rows.data.map(r => ({
         id: r.id,
         name: r.name,
+        ...(r.nodeType === 'Entity' ? { project: r.project, origin: r.origin, verification: r.verification } : {}),
         nodeType: r.nodeType,
         filePath: r.filePath,
         startLine: r.startLine,
