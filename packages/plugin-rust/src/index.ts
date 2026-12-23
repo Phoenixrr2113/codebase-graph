@@ -1082,7 +1082,7 @@ export function extractCalls(
 
       const line = callNode.startPosition.row + 1;
 
-      if (fnNode.type === 'field_expression' || (qualifier && /^[A-Z]/.test(qualifier))) {
+      if (fnNode.type === 'field_expression' || (qualifier && /^[A-Z]/.test(qualifier) && (qualifier === 'Self' || itemByName.has(qualifier) || functions.some(f => f.scopeKey === 'Impl:' + qualifier)))) {
         const receiver = fnNode.childForFieldName('value')?.text ?? '';
         const rustReceiver = qualifier === 'Self' ? receiverTypes.get('self') : qualifier ?? receiverTypes.get(receiver);
         calls.push({ callerName, calleeName, line, filePath, ...(fromId && {fromId}), rustReceiver: rustReceiver ?? '' });

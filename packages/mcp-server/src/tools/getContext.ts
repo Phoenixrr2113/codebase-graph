@@ -39,6 +39,7 @@ export interface RelatedEntity {
 }
 
 export interface GetContextOutput {
+  caveat?: string;
   entity?: EntityContext | undefined;
   file?: {
     path: string;
@@ -212,12 +213,14 @@ export async function getContext(input: GetContextInput): Promise<GetContextOutp
               filePath: fp,
             });
           }
-        } catch {
-          // Graph queries may fail if graph is not available
+        } catch (error) {
+          return {entity,relationships,error:toErrorMessage(error),caveat:'Caller list may be incomplete.'};
         }
       }
 
-      return { entity, relationships };
+      return { entity, relationships, ...(input.includeRelationships && {
+        caveat:'Caller list may be incomplete. This name lookup shows up to 20 static matches. Use analyze call_hierarchy with a symbol ID for precision.',
+      }) };
     }
 
     return { relationships: [] };
