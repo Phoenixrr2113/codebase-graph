@@ -1,3 +1,4 @@
+import manifest from '../package.json' with { type: 'json' };
 import { Command } from 'commander';
 import { createLogger } from '@codegraph/logger';
 import { extractCommand } from './commands/extract';
@@ -15,7 +16,7 @@ createLogger({ namespace: 'cli' });
 export const cli = new Command()
   .name('codegraph')
   .description('CodeGraph CLI - parse, analyze, and query code knowledge graphs')
-  .version('0.1.0')
+  .version(manifest.version)
   .option('-v, --verbose', 'Enable verbose logging');
 
 cli.addCommand(extractCommand);

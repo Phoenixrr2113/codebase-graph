@@ -30,9 +30,9 @@
         "by": "script",
         "sources": {
           "contract.md": "f11aa1a605ff",
-          "README.md": "ef4501e92235",
+          "README.md": "3825b2d01264",
           "apps/web/app/layout.tsx": "048eeaaccfef",
-          "apps/web/components/landing/hero-section.tsx": "c437014d6173",
+          "apps/web/components/landing/hero-section.tsx": "bc688a3cf822",
           "apps/web/components/landing/platform-section.tsx": "0f81adbf0a9a"
         },
         "meaning": "b0f3b6aa57ad",
@@ -74,12 +74,12 @@
         "on": "2026-12-23",
         "by": "script",
         "sources": {
-          "packages/npm-package/package.json": "661a0ddadbb8",
+          "packages/npm-package/package.json": "decda365ebf9",
           "packages/npm-package/lib/package-metadata.mjs": "a44e4b7dc478",
-          "packages/npm-package/build.mjs": "6e5a8f395a2b",
-          "packages/mcp-server/package.json": "dd13df08a75c",
-          "packages/plugin-nlp/package.json": "8e500f83bf86",
-          "packages/api/package.json": "51c3d0528497",
+          "packages/npm-package/build.mjs": "988b003d5095",
+          "packages/mcp-server/package.json": "e12d6b963706",
+          "packages/plugin-nlp/package.json": "1aed5ab82247",
+          "packages/api/package.json": "63fd282d74a9",
           "packages/graph/src/client.ts": "266c4c8e0b72",
           "packages/graph/src/drivers/falkordb.ts": "8cc838d2f8f5",
           "packages/core/src/setup-status.ts": "aec28127843c",
@@ -90,7 +90,7 @@
           "packages/graph/src/drivers/embedded-owner-lease.ts": "61e14de8459a",
           "packages/graph/src/drivers/falkordb-shared.ts": "004ec2f219fe",
           "packages/graph/src/__tests__/falkordblite.test.ts": "c315c045cf58",
-          "packages/npm-package/README.md": "7ad847e73f5d"
+          "packages/npm-package/README.md": "160bbfc564e3"
         },
         "meaning": "031bb2532656",
         "structure": "54d8018aff15"
@@ -126,18 +126,18 @@
         "on": "2026-12-23",
         "by": "script",
         "sources": {
-          "package.json": "dad8c7641d20",
+          "package.json": "d36900ed0af3",
           "pnpm-lock.yaml": "a1636c0e96fb",
           "patches/domutils@4.1.2.patch": "674680f3a727",
-          "apps/web/package.json": "7de597312caf",
-          "packages/core/package.json": "aa9198130084",
+          "apps/web/package.json": "12ef54281839",
+          "packages/core/package.json": "b789b009dde8",
           "packages/core/src/gitSync.ts": "24e388bd1f1e",
           "packages/plugin-nlp/src/extractor.ts": "27d2c09d54dc",
-          "packages/codegraph-tools/package.json": "88cbf5df1a5d",
-          "packages/cli/package.json": "cfc2f23a1616",
+          "packages/codegraph-tools/package.json": "31973231eba3",
+          "packages/cli/package.json": "58319d6ee61f",
           "benchmarks/cgbench-v1/package.json": "42a766b09941",
           "pnpm-workspace.yaml": "a7963edfe289",
-          "packages/graph/package.json": "3ac3a8d25bf7"
+          "packages/graph/package.json": "760fceeb8c38"
         },
         "meaning": "033ddd5ea5e7",
         "structure": "bbb4e6873c5c"
@@ -174,9 +174,9 @@
           "scripts/release/audit-consumer-tree.mjs": "665885bbb0bb",
           "scripts/release/__tests__/audit-consumer-tree.test.ts": "2446e1a180a9",
           "scripts/release/smoke-package.mjs": "2750f47d2bc8",
-          "packages/npm-package/__tests__/package-metadata.test.ts": "bab0561370ff",
+          "packages/npm-package/__tests__/package-metadata.test.ts": "b19e3c0e1a0b",
           ".github/workflows/release.yml": "587ddec87550",
-          "scripts/release/installed-package-smoke.mjs": "8575a86b4dc9",
+          "scripts/release/installed-package-smoke.mjs": "03a8ccfbde7b",
           "scripts/release/__tests__/smoke-package.test.ts": "9a676663b7cc",
           "scripts/release/validate-package.mjs": "6d998b88ee46"
         },

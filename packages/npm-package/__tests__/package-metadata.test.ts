@@ -142,8 +142,12 @@ describe('source package pack guard', () => {
   });
 });
 
-it('includes the knowledge guide in the package README', async () => {
+it('ships the upgrade warning first and keeps the detailed knowledge guide', async () => {
   const { readFileSync } = await import('node:fs');
   const build = readFileSync(new URL('../build.mjs', import.meta.url), 'utf8');
-  expect(build).toContain("readFileSync(resolve(packageDirectory, 'README.md')");
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  expect(build).toContain("cpSync(resolve(packageDirectory, 'README.md'), resolve(outputDirectory, 'README.md'))");
+  expect(readme).toMatch(/^# .+\n\n> \*\*Upgrade warning\.\*\*/);
+  expect(readme).toContain('## Changes since 0.1.0');
+  expect(readme).toContain('headProject');
 });

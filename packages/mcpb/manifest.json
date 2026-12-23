@@ -2,7 +2,7 @@
   "manifest_version": "0.3",
   "name": "codegraph",
   "display_name": "CodeGraph",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Index any codebase into a graph database. Search by meaning, trace relationships, and get AI-powered context for your code.",
   "long_description": "CodeGraph indexes source code into a graph and exposes search, codebase, knowledge, and Cypher tools through MCP. Offline structural search works without API keys by setting the embedding provider to none.",
   "author": {

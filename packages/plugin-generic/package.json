@@ -1,6 +1,6 @@
 {
   "name": "@codegraph/plugin-generic",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Generic tree-sitter plugin factory for CodeGraph (FEAT.8)",
   "type": "module",
   "main": "./dist/index.js",

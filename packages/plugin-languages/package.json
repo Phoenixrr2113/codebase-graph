@@ -1,6 +1,6 @@
 {
   "name": "@codegraph/plugin-languages",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Tier-2 language plugins for CodeGraph: config-only definitions with lazy-loaded grammars",
   "type": "module",
   "main": "./dist/index.js",
