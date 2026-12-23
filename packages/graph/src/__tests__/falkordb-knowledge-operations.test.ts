@@ -45,6 +45,20 @@ describe('Knowledge Graph Operations (FalkorDB)', () => {
     } catch { /* best effort */ }
   });
 
+  it('K23 returns no hits on a populated service graph without a vector index', async () => {
+    const plain = await createClient({
+      driver: 'falkordb', host: TEST_HOST, port: TEST_PORT, graphName: GRAPH_NAME + '_plain',
+    });
+    try {
+      await plain.ensureIndexes({ embeddingProfile: { provider: 'none', model: 'none', dimension: 0 } });
+      const knowledge = createKnowledgeOperations(plain);
+      await knowledge.createEntity({ text: 'Window', type: 'Decision' });
+      expect(await knowledge.searchEntitiesByVector([1, 0, 0], 10)).toEqual([]);
+    } finally {
+      await plain.close();
+    }
+  });
+
   // ============================
   // Entity CRUD
   // ============================
