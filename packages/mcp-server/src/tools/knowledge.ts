@@ -1,3 +1,4 @@
+import { knowledgeTime } from '@codegraph/types';
 /**
  * Knowledge Graph MCP Tools
  *
@@ -31,6 +32,9 @@ export const writeFields = {
   headProject: { type: 'string', description: 'Head project. Omit for a shared head.' },
   tailProject: { type: 'string', description: 'Tail project. Omit for a shared tail.' },
   validAt: { type: 'string', description: 'ISO effective date. Earlier assertions fill historical intervals.' },
+  invalidAt: { type: 'string', description: 'Exclusive ISO end of the assertion.' },
+  forgetAfter: { type: 'string', description: 'ISO forgetting deadline.' },
+  forgetReason: { type: 'string', description: 'Why the fact should be forgotten.' },
   correction: { type: 'boolean', description: 'Withdraw and replace the assertion covering validAt, preserving its interval.' },
   verification: { type: 'string', enum: ['verified','unverified'], description: 'Defaults to unverified. Verification requires evidence, independent of confidence.' },
   evidence: { type: 'string', description: 'Reference to evidence checked by the caller.' },
@@ -390,12 +394,6 @@ function optionalText(value: unknown): string | undefined {
   return value;
 }
 
-function time(value: unknown): number {
-  const parsed = typeof value === 'number' ? value : Date.parse(optionalText(value) ?? '');
-  if (!Number.isSafeInteger(parsed)) throw new Error('Invalid date');
-  return parsed;
-}
-
 function evidenceFields(args: Record<string, unknown>): {
   sampleId?: string; verification?: 'verified' | 'unverified'; evidence?: string; properties?: Record<string, unknown>;
 } {
@@ -440,7 +438,10 @@ export async function handleStoreRelationship(args: Record<string, unknown>) {
     const opts: NonNullable<Parameters<typeof knowledgeService.storeRelationship>[5]> = {
       ...evidenceFields(args), headProject: optionalText(args.headProject), tailProject: optionalText(args.tailProject),
     };
-    if (args.validAt != null) opts.validAt = time(args.validAt);
+    if (args.validAt != null) opts.validAt = knowledgeTime(args.validAt);
+    if (args.invalidAt != null) opts.invalidAt = knowledgeTime(args.invalidAt);
+    if (args.forgetAfter != null) opts.forgetAfter = new Date(knowledgeTime(args.forgetAfter)).toISOString();
+    if (args.forgetReason != null) opts.forgetReason = optionalText(args.forgetReason)!;
     if (args.correction != null && typeof args.correction !== 'boolean') throw new Error('Invalid correction flag');
     opts.correction = args.correction === true;
     if (args.confidence != null) opts.confidence = args.confidence as number;
@@ -482,7 +483,7 @@ export async function handleQueryKnowledge(args: Record<string, unknown>) {
     const filter = {
       type: optionalText(args.type), textContains: optionalText(args.textContains ?? args.text),
       project: optionalText(args.project), source: optionalText(args.source),
-      ...(args.at != null ? { at: time(args.at) } : {}),
+      ...(args.at != null ? { at: knowledgeTime(args.at) } : {}),
     };
     if (args.searchFacts != null && args.semanticQuery != null) throw new Error('Choose entity or fact semantic search');
     const semantic = optionalText(args.semanticQuery ?? args.searchFacts);
@@ -526,7 +527,7 @@ export async function handleRecall(args: Record<string, unknown>) {
     const temporal = { ...filters, entityText: optionalText(args.text), ...(args.type ? { entityType: optionalText(args.type) } : {}) };
     // --- Temporal query: point-in-time ---
     if (args.at != null && !args.speaker) {
-      const timestamp = time(args.at);
+      const timestamp = knowledgeTime(args.at);
       const results = await knowledgeService.queryAtPointInTime(timestamp, temporal);
       return {
         mode: 'point_in_time',
@@ -546,8 +547,8 @@ export async function handleRecall(args: Record<string, unknown>) {
 
     // --- Temporal query: range ---
     if (args.from != null && args.to != null) {
-      const from = time(args.from);
-      const to = time(args.to);
+      const from = knowledgeTime(args.from);
+      const to = knowledgeTime(args.to);
       const results = await knowledgeService.queryChangesInRange(from, to, temporal);
       return {
         mode: 'range',
@@ -594,7 +595,7 @@ export async function handleRecall(args: Record<string, unknown>) {
 
     // --- Speaker query: what did this person say? ---
     if (args.speaker != null) {
-      const results = await knowledgeService.queryBySpeaker(args.speaker as string, filters.limit ?? 50, { ...filters, ...(args.at != null ? { at: time(args.at) } : {}) });
+      const results = await knowledgeService.queryBySpeaker(args.speaker as string, filters.limit ?? 50, { ...filters, ...(args.at != null ? { at: knowledgeTime(args.at) } : {}) });
       return {
         mode: 'speaker',
         speaker: args.speaker,

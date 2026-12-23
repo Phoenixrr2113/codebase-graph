@@ -1,3 +1,4 @@
+import { knowledgeTime } from '@codegraph/types';
 /**
  * Document Ingestion — Unified add() entry point
  *
@@ -321,18 +322,8 @@ function parseDocValidAt(metadata: Record<string, unknown>): number | null {
   for (const key of candidates) {
     const v = metadata[key];
     if (v == null) continue;
-    if (v instanceof Date) {
-      const ms = v.getTime();
-      if (!isNaN(ms)) return ms;
-    }
-    if (typeof v === 'string') {
-      const ms = new Date(v).getTime();
-      if (!isNaN(ms)) return ms;
-    }
-    if (typeof v === 'number' && Number.isFinite(v)) {
-      // Heuristic: 10-digit values are seconds, 13-digit are ms
-      return v < 1e12 ? v * 1000 : v;
-    }
+    if (v instanceof Date) return knowledgeTime(v.getTime());
+    return knowledgeTime(typeof v === 'number' && v < 1e12 ? v * 1000 : v);
   }
   return null;
 }

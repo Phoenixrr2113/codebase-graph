@@ -1,3 +1,4 @@
+import { knowledgeTime } from '@codegraph/types';
 /**
  * @codegraph/graph - Knowledge Graph Operations
  *
@@ -668,7 +669,7 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
     const validAt = rel.validAt === undefined ? now : rel.validAt;
     const vector = rel.factEmbedding ?? null;
     if (vector) await this.validateVector(vector,'fact_embedding');
-    const forgetAfter = rel.forgetAfter == null ? null : Date.parse(rel.forgetAfter);
+    const forgetAfter = rel.forgetAfter == null ? null : knowledgeTime(rel.forgetAfter);
     if ([validAt, rel.invalidAt, forgetAfter].some(v => v != null && !Number.isSafeInteger(v))) throw new Error('Invalid fact date');
     if (validAt != null && rel.invalidAt != null && rel.invalidAt < validAt) throw new Error('Invalid validity interval');
     const endpoints = {

@@ -701,8 +701,13 @@ async function runProjectIndex(rootPath: string, options: IndexProjectOptions): 
         }),
       );
 
-      for (const result of results) {
-        if (result.status === 'rejected') continue;
+      for (const [index,result] of results.entries()) {
+        if (result.status === 'rejected') {
+          // A tracked file removed locally can still be listed by git ls-files.
+          const path = batch[index]!;
+          if (result.reason?.code === 'ENOENT' && storedHashes.has(path)) await ops.removeFileAndCleanup(path);
+          continue;
+        }
         const file = result.value;
         if (!file) { skippedCount++; continue; } // oversized file
         const hash = createHash('sha256').update(file.content).digest('hex').slice(0, 16);

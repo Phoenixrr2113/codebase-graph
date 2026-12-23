@@ -1,3 +1,4 @@
+import { knowledgeTime } from '@codegraph/types';
 /**
  * Extract-and-Store bridge
  *
@@ -502,7 +503,7 @@ export async function extractConversation(
 
     try {
       // Use extractAndStore with context-aware extraction
-      const validAt = episode.timestamp ? Date.parse(episode.timestamp) : null;
+      const validAt = episode.timestamp ? knowledgeTime(episode.timestamp) : null;
       const epResult = await extractAndStore(episodeText, ops, {
         ...config,
         ...(config.source ? { sampleId: `${config.source}#${turnId}` } : {}),
@@ -647,7 +648,7 @@ export async function ingestConversation(
     chunkResult.episodes = config.turns.map((turn,index) => {
       const timestamp = turn.time ?? turn.timestamp;
       if (!turn.id?.trim() || ids.has(turn.id) || !turn.text?.trim() ||
-        (timestamp !== undefined && !Number.isFinite(Date.parse(timestamp)))) throw new Error('Invalid turn id, text or time');
+        (timestamp !== undefined && !Number.isFinite(knowledgeTime(timestamp)))) throw new Error('Invalid turn id, text or time');
       ids.add(turn.id);
       return { index, id: turn.id, text: turn.text, speaker: turn.speaker, timestamp };
     });

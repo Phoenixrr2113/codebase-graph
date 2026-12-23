@@ -1,3 +1,4 @@
+import { knowledgeTime } from '@codegraph/types';
 /**
  * Conversation Chunking & Episodic Processing
  *
@@ -281,14 +282,7 @@ function parseParagraphs(text: string, options: Required<ChunkOptions>): Episode
 function normalizeTimestamp(ts?: string): string | undefined {
   if (!ts) return undefined;
 
-  try {
-    // Try direct ISO parse
-    const d = new Date(ts);
-    if (!isNaN(d.getTime())) return d.toISOString();
-  } catch { /* fall through */ }
-
-  // Return as-is if we can't parse
-  return ts;
+  return new Date(knowledgeTime(ts)).toISOString();
 }
 
 /**
