@@ -29,7 +29,7 @@
         "on": "2026-12-23",
         "by": "script",
         "sources": {
-          "contract.md": "fbb941889a5a",
+          "contract.md": "2a2fbe38df3f",
           "README.md": "f8716d9b8bc6",
           "apps/web/app/layout.tsx": "048eeaaccfef",
           "apps/web/components/landing/hero-section.tsx": "c437014d6173",
@@ -43,7 +43,7 @@
       "id": "distribution",
       "term": "Installed package",
       "group": "Project",
-      "meaning": "The package assembles the MCP server, dashboard, parsers and model runtime. Embedded storage uses one Valkey owner per data path and reports incompatible snapshots without migrating them. External setup reports connection failures and can recover on a later request.",
+      "meaning": "The package assembles the MCP server, dashboard, parsers and model runtime. Embedded storage uses one Valkey owner per data path and reports incompatible snapshots without migrating them. External setup reports connection failures and can recover on a later request. Each process serializes project indexes by resolved root path.",
       "setBy": [
         "packages/npm-package/package.json",
         "packages/npm-package/lib/package-metadata.mjs",
@@ -54,6 +54,9 @@
         "packages/graph/src/client.ts",
         "packages/graph/src/drivers/falkordb.ts",
         "packages/core/src/setup-status.ts",
+        "packages/core/src/indexer.ts",
+        "packages/mcp-server/src/tools/configureProjects.ts",
+        "packages/mcp-server/src/tools/reindex.ts",
         "packages/graph/src/drivers/falkordblite.ts",
         "packages/graph/src/drivers/embedded-owner-lease.ts",
         "packages/graph/src/drivers/falkordb-shared.ts"
@@ -78,12 +81,15 @@
           "packages/graph/src/client.ts": "266c4c8e0b72",
           "packages/graph/src/drivers/falkordb.ts": "8cc838d2f8f5",
           "packages/core/src/setup-status.ts": "aec28127843c",
+          "packages/core/src/indexer.ts": "6d9b87fc47df",
+          "packages/mcp-server/src/tools/configureProjects.ts": "471f70d0e5a1",
+          "packages/mcp-server/src/tools/reindex.ts": "af1fc42ac103",
           "packages/graph/src/drivers/falkordblite.ts": "98e103689a9f",
           "packages/graph/src/drivers/embedded-owner-lease.ts": "61e14de8459a",
           "packages/graph/src/drivers/falkordb-shared.ts": "d0967767fc4e"
         },
-        "meaning": "74e689835a23",
-        "structure": "8b297d8d5d39"
+        "meaning": "031bb2532656",
+        "structure": "f9827ba56aec"
       }
     },
     {

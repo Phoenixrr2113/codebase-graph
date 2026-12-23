@@ -8,6 +8,10 @@ Node.js 22 or newer runs the FalkorDB client. FalkorDBLite supplies Valkey and t
 
 For external storage, setup waits for the connection attempt, reports the reason when it fails and checks again on a later request.
 
+## Project indexing
+
+Within one process, run one project index at a time for each resolved root path. A full reindex requested during configuration waits for the background run and returns its own result.
+
 ## Maintenance
 
 Changes go through review and the checks in [CI](.github/workflows/ci.yml). Keep dependency upgrades compatible with the [published manifest](packages/npm-package/lib/package-metadata.mjs). Check both the workspace and a fresh npm consumer because workspace overrides do not reach installed packages. Exercise the packed server and dashboard before merging distribution changes.
