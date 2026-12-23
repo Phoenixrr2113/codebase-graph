@@ -160,6 +160,10 @@ On a fresh database, the \`codebase\` status action returns \`configured: false\
 
 Configuration saves the project. Reindexing parses structure and finishes embeddings.
 
+## Knowledge
+
+Structured store accepts a code reference with project, path and optional symbol. A relationship can include a reason and start date. Use the version returned by recall as the replaces argument with correction set to true. A correction takes its target’s place. Use details set to true for full proof and IDs, and pass nextOffset as offset to continue a page.
+
 ## Dashboard-first in a browser
 
 Start the dashboard directly from this package:

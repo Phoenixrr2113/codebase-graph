@@ -10,7 +10,7 @@ For external storage, setup waits for the connection attempt, reports the reason
 
 ## Project indexing
 
-Within one process, run one project index at a time for each resolved root path. A full reindex requested during configuration waits for the background run and returns its own result.
+Within one process, run one project index at a time for each resolved root path. A full reindex requested during configuration waits for the background run and returns its own result. Report source read failures before clearing the old index. Resolve unambiguous Rust methods in the project and explain incomplete caller coverage.
 
 ## Maintenance
 
@@ -25,3 +25,5 @@ CI runs on pushes and pull requests as configured in the workflows. This reposit
 Keep shared knowledge available across projects. Project filters narrow reads and provide no access control. Preserve IDs, assertion history, turn evidence and verification separately from confidence. Refuse ambiguous writes and report per-row failures. Rebuild code links by stable identity and report unresolved targets. Attribute Git introductions only from declaration evidence. Test on disposable storage, including old keys, concurrent facts and interrupted rebuilds.
 
 Append assertions atomically and resolve answers on read under the [fact rules](packages/graph/README.md#how-facts-are-read). Preserve every assertion through alias merges. Apply all filters together or refuse before acting. Limit writes to the selected project. Preserve both directions of code links across single-file and project refresh. Skip link work when unchanged. Report failed connections. Checkpoint Git only after successful writes.
+
+Remove replaced versions before selecting by start time. Keep stated ends, invalidations and deadlines. Attribute speaker evidence only to the mention. Refuse unsupported maintenance inputs before mutation. Keep MCP knowledge replies compact with short correction IDs, counted continuations and full details on request. Allow a structured store to request a code link and retain unresolved requests for retry.
