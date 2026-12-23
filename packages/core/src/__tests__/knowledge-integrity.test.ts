@@ -175,3 +175,64 @@ it('recovers file and symbol links after interruption, reports unresolved target
   await createOperations(db).deleteProject(changed.projectId);
   expect(await read()).toEqual([]);
 });
+
+it('K06 K07 restores both directions after a rebuild and an incremental rename', async () => {
+  const root = await project('rename');
+  commit(root, 'Add item');
+  await refresh(root);
+  await db.query("MATCH (f:Function) CREATE (f)-[:ABOUT {tag:'back'}]->(e:Entity {text:'Plan'})-[:ABOUT {tag:'forward'}]->(f)");
+  const links = async () => (await db.roQuery('MATCH (a)-[r:ABOUT]->(b) RETURN labels(a)[0] AS src, labels(b)[0] AS dst, r.tag AS tag ORDER BY tag')).data;
+  const saved = await links();
+  expect(saved).toHaveLength(2);
+  await refresh(root,true);
+  expect.soft(await links()).toEqual(saved);
+  const { rename } = await import('node:fs/promises');
+  await rename(root+'/item.ts',root+'/other.ts');
+  const moved = await indexProject(root, {client:db, embeddings:false, concurrency:1});
+  expect.soft(moved.errorMessages.join(' ')).toContain('Unresolved ABOUT');
+  await rename(root+'/other.ts',root+'/item.ts');
+  await refresh(root);
+  expect(await links()).toEqual(saved);
+});
+
+it('K16 retries a failed introduction on ordinary sync', async () => {
+  const root = await project('retry');
+  const hash = commit(root, 'Add item');
+  await indexProject(root, {client:db, embeddings:false, gitSync:false, concurrency:1});
+  const {syncGitHistory} = await import('../gitSync');
+  const query = db.query.bind(db);
+  const stop = vi.spyOn(db,'query').mockImplementation((q,o) => {
+    if (q.includes('INTRODUCED_IN')) throw new Error('interrupted');
+    return query(q,o);
+  });
+  const failed = await syncGitHistory(root,db);
+  stop.mockRestore();
+  expect.soft(failed.errors.join(' ')).toContain('interrupted');
+  expect.soft(failed.commitsProcessed).toBe(0);
+  await syncGitHistory(root,db);
+  expect((await db.roQuery('MATCH (:Function)-[:INTRODUCED_IN]->(c) RETURN c.hash AS hash')).data).toEqual([{hash}]);
+});
+
+it('K19 K20 resolves stored ids and preserves parallel directed edges', async () => {
+  const {getEntityWithConnectionsImpl:detail,getNeighborsImpl:neighbors} = await import('../services/graph-data-service');
+  const ops = await getKnowledgeOps();
+  await ops.createEntity({text:'first',type:'T',id:'custom'});
+  const id = await ops.createEntity({text:'second',type:'T',project:'east',id:'Entity:T:first'});
+  expect.soft((await detail(id))?.entity.displayName).toBe('second');
+  for (const validAt of [100,200]) await ops.createRelationship({
+    headText:'first',headType:'T',tailText:'second',tailType:'T',tailProject:'east',type:'USES',validAt,fact:String(validAt),
+  });
+  expect.soft((await detail('custom'))?.connections.outgoing).toHaveLength(2);
+  expect((await neighbors(id)).edges.map(e=>[e.source,e.target])).toEqual([['custom',id],['custom',id]]);
+});
+
+it('K22 refreshes only returned identities', async () => {
+  const ops = await getKnowledgeOps();
+  await ops.createEntity({text:'Tool',type:'T'});
+  for (const project of ['east','west','']) {
+    await ops.createEntity({text:'Plan',type:'T',project});
+    await ops.createRelationship({headText:'Plan',headType:'T',headProject:project,tailText:'Tool',tailType:'T',type:'USES',sampleId:project||'shared'});
+  }
+  await knowledgeService.recall('Plan',{type:'T',source:'east'});
+  expect((await db.roQuery("MATCH (e:Entity) WHERE e.accessCount>1 RETURN e.scope AS project")).data).toEqual([{project:'east'}]);
+});

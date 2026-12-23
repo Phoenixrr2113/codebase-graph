@@ -42,3 +42,17 @@ it('keeps the old uniqueness guarantee if two legacy keys share one id', async (
     await legacy.close();
   }
 });
+
+it('K15 accepts a finished concurrent migration after losing the drop race',async()=>{
+  db=await createClient({driver:'falkordblite',databasePath:process.cwd()+'/race'});
+  await db.query('CREATE INDEX FOR (e:Entity) ON (e.text,e.type)');
+  await db.graph!.constraintCreate(ConstraintType.UNIQUE,EntityType.NODE,'Entity','text','type');
+  const second=await createClient({driver:'falkordblite',databasePath:process.cwd()+'/race'});
+  const drop=db.graph!.constraintDrop.bind(db.graph!);
+  db.graph!.constraintDrop=async (...args)=>{
+    await second.ensureIndexes();
+    return drop(...args);
+  };
+  try {await db.ensureIndexes();} finally {await second.close();}
+  expect((await db.roQuery('CALL db.constraints()')).data).toHaveLength(2);
+});

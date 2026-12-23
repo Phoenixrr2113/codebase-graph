@@ -92,3 +92,21 @@ it('retains structured turn identity and distinguishes unknown time from ingesti
     origin: 'extracted', verification: 'unverified',
   });
 });
+
+it('K14 does not infer uniqueness from 500 symbols', async () => {
+  const {linkEntitiesToCode} = await import('../bridge-linker');
+  const item = {text:'prepareWidget',type:'CodeEntity'};
+  await ops.createEntity(item);
+  await db.query("UNWIND range(1,501) AS i CREATE (:Function {id:'s'+toString(i),name:'prepareWidget',filePath:'item'+toString(i)})");
+  const first = await db.roQuery<{id:string}>('MATCH (n:Function) RETURN n.id AS id LIMIT 500');
+  await db.query("MATCH (n:Function) WHERE n.id IN $ids SET n.name='other'",{params:{ids:first.data.slice(1).map(x=>x.id)}});
+  expect((await linkEntitiesToCode([item],db,ops)).linked).toBe(0);
+});
+
+it('leaves shared aliases alone during scoped resolution', async () => {
+  for (const project of ['east','west','']) for (const text of ['Brand','brand'])
+    await ops.createEntity({text,type:'T',project,sampleId:'label'});
+  const result = await resolveEntities(ops,{project:'east',sampleIdFilter:'label'});
+  expect(result.merges.map(m=>m.project)).toEqual(['east']);
+  expect(await ops.searchEntitiesBySource('label')).toHaveLength(5);
+});

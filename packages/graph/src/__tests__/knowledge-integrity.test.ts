@@ -266,3 +266,89 @@ it('keeps one current fact when two aliases already have assertions about the sa
     { fact: 'trial', invalidAt: 200 }, { fact: 'later', invalidAt: null },
   ]);
 });
+
+it('K01 K13 K18 K24 batches distinct keys and rejects bad rows before mutation', async () => {
+  const good = Array.from({length:2500},(_,i)=>({text:'item'+i,type:'T'}));
+  const {vi} = await import('vitest');
+  const spy = vi.spyOn(db,'query');
+  const result = await ops.importEntitiesAndRelationships([
+    ...good,{text:'b:c',type:'a'},{text:'c',type:'a:b'},
+    {text:'雪'.repeat(15000),type:'T',project:'east'},
+    {text:'bad',type:'T',embedding:[1,2]}, {text:'empty',type:'T',embedding:[]},
+    {text:'east',type:'T',project:'east',embedding:[1,2,3]},
+  ],[],'batch');
+  const writes = spy.mock.calls.length;
+  spy.mockRestore();
+  expect.soft(writes).toBeLessThan(40);
+  expect.soft(result.entities).toBe(2503);
+  expect.soft(result.outcomes?.slice(-4)).toMatchObject([
+    {stored:false,error:expect.stringMatching(/byte/i)},{stored:false},{stored:false},{stored:true},
+  ]);
+  expect(await ops.searchEntitiesByVector([1,2,3],5,{project:'east'})).toMatchObject([{text:'east'}]);
+});
+
+it('K23 returns an empty result without a vector index',async()=>{
+  const client=await createClient({driver:'falkordblite',databasePath:process.cwd()+'/none'});
+  try {
+    await client.ensureIndexes({embeddingProfile:{provider:'none',model:'none',dimension:0}});
+    expect(await createKnowledgeOperations(client).searchEntitiesByVector([1,0,0])).toEqual([]);
+  } finally {await client.close();}
+});
+
+it.each([true,false])('K02 K08 K09 withdraws mistakes permanently and ignores correction retries, dated=%s',async dated=>{
+  await ops.createRelationship({...edge,...(dated?{forgetAfter:new Date(300).toISOString(),forgetReason:'due'}:{})});
+  const edit={...edge,fact:'fixed',source:'edit',correction:true,validAt:dated?200:null};
+  await ops.createRelationship(edit);
+  expect.soft(await ops.queryAtPointInTime(200)).toMatchObject([{fact:'fixed'}]);
+  if(dated) expect.soft(await ops.queryAtPointInTime(301)).toEqual([]);
+  await ops.createRelationship({...edge,fact:'new',validAt:dated?400:null});
+  await ops.createRelationship(edit);
+  expect.soft(await ops.getRelationships({includeExpired:true})).toMatchObject([{fact:'new'}]);
+  const history=await ops.getEntityTimeline('Plan');
+  expect.soft(history).toHaveLength(3);
+  expect(history.find(r=>r.fact==='trial')).toMatchObject({withdrawn:true,isActive:false});
+});
+
+it.each([{invalidAt:200},{forgetAfter:new Date(150).toISOString()}])('K05 refuses empty intervals without closing the current fact %o',async bounds=>{
+  await ops.createRelationship(edge);
+  await expect(ops.createRelationship({...edge,validAt:200,fact:'bad',...bounds})).rejects.toThrow();
+  expect(await current()).toMatchObject([{fact:'trial'}]);
+});
+
+it('K10 keeps unknown dates separate from recording time across backfills',async()=>{
+  await ops.createRelationship(edge);
+  await ops.createRelationship({...edge,validAt:null,fact:'unknown'});
+  await ops.createRelationship({...edge,validAt:300,fact:'middle'});
+  expect(await ops.queryAtPointInTime(150)).toMatchObject([{fact:'trial'}]);
+  expect(await ops.queryAtPointInTime(350)).toMatchObject([{fact:'middle'}]);
+  expect(await current()).toMatchObject([{fact:'unknown',validAt:null,effectiveAt:expect.any(Number)}]);
+});
+
+it('K11 distinguishes turns that restore earlier values',async()=>{
+  const events=['begin','middle','begin'].map((fact,i)=>({...edge,fact,validAt:100+i*100,turnId:'t'+i}));
+  await ops.importEntitiesAndRelationships([],events,'doc');
+  expect(await current()).toMatchObject([{fact:'begin'}]);
+});
+
+it('K12 K17 filters Person mentions by matching source and time before limiting',async()=>{
+  await ops.createEntity({...head,type:'Person'});
+  await ops.createRelationship({...edge,type:'SAID'});
+  for (const [i,source] of ['notes','minutes'].entries()) await ops.createRelationship({
+    ...edge,type:'SAID',headType:'Person',source,sampleId:'page'+i,turnId:'t'+i,validAt:100+i*100,
+  });
+  expect.soft(await ops.getEntitiesBySpeaker('Plan')).toHaveLength(1);
+  expect.soft(await ops.getEntitiesBySpeaker('Plan',1,{source:'minutes',at:150})).toEqual([]);
+  expect(await ops.getEntitiesBySpeaker('Plan',1,{source:'minutes',at:200})).toMatchObject([{source:'minutes',turnId:'t1'}]);
+});
+
+it.each(['bounded','historical','forgotten'])('K03 K04 reconciles %s alias and retains verification',async mode=>{
+  await ops.createEntity({text:'Alias',type:head.type,verification:'verified',evidence:'receipt',sampleId:'lab'});
+  await ops.createRelationship(edge);
+  await ops.createRelationship({...edge,headText:'Alias',fact:'alias',validAt:200,
+    ...(mode==='forgotten'?{forgetAfter:new Date(400).toISOString()}:{invalidAt:Date.now()+100000})});
+  if(mode==='historical') await ops.createRelationship({...edge,validAt:300,fact:'next'});
+  expect(await ops.mergeEntities('Plan',head.type,'Alias',head.type)).toMatchObject({deleted:true});
+  expect.soft(await ops.searchEntitiesBySource('lab')).toMatchObject([{verification:'verified',evidence:'receipt'}]);
+  expect(await ops.queryAtPointInTime(250)).toMatchObject([{fact:'alias'}]);
+  expect(await current()).toMatchObject([{fact:mode==='historical'?'next':mode==='forgotten'?'trial':'alias'}]);
+});

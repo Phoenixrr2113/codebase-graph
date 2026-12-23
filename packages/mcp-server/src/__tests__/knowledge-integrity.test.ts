@@ -102,3 +102,8 @@ it('preserves two project identities across store, search, resolution, recall, b
   const graph = await codeGraphService.getFullGraph(100);
   expect(graph.nodes.filter(n => n.displayName === 'Window').map(n => n.id).sort()).toEqual(['east-plan', 'west-plan']);
 });
+
+it('K21 rejects normalized calendar overflow before storage', async () => {
+  expect(await handleKnowledge({action:'store',...edge,validAt:'2026-02-30T00:00:00Z'})).toHaveProperty('error');
+  expect(await (await getKnowledgeOps()).getRelationships({})).toEqual([]);
+});
