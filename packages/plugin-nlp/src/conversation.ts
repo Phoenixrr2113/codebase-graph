@@ -22,6 +22,7 @@ const logger = createLogger({ namespace: 'nlp:conversation' });
 
 /** A single episode (message or chunk) from a conversation */
 export interface Episode {
+  id?: string;
   /** 0-based index in the conversation */
   index: number;
   /** Raw text content of the episode */

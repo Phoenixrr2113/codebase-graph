@@ -76,3 +76,17 @@ it('leaves unrelated decisions alone when resolving a specific source', async ()
   expect(await ops.searchEntitiesBySource('east')).toMatchObject([{ text: 'Window' }]);
   expect(await ops.searchEntitiesBySource('west')).toMatchObject([{ text: 'window' }]);
 });
+
+it('retains structured turn identity and distinguishes unknown time from ingestion time', async () => {
+  await db.query('MATCH (n:Entity) DETACH DELETE n');
+  const result = await ingestConversation('', ops, { turns: [
+    { id: 'one', text: 'Plan uses Quartz.', speaker: 'Lee' },
+  ], source: 'minutes', project: 'east', resolve: false, extractor });
+  expect(result.unknownTimeTurns).toEqual(['one']);
+  const facts = await ops.getRelationships({ project: 'east' });
+  expect(facts).toHaveLength(3);
+  for (const fact of facts) expect(fact).toMatchObject({
+    headProject: 'east', tailProject: 'east', turnId: 'one', validAt: null, source: 'minutes',
+    origin: 'extracted', verification: 'unverified',
+  });
+});

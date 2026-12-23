@@ -50,6 +50,7 @@ export interface EntityResolutionConfig {
   /** Maximum entities to consider (default: 500) */
   entityLimit?: number;
   /** Only resolve entities from a specific extraction batch (sampleId prefix) */
+  project?: string | undefined;
   sampleIdFilter?: string | undefined;
   /** Progress callback */
   onProgress?: (phase: string, current: number, total: number) => void;
@@ -72,6 +73,9 @@ export interface EntityResolutionResult {
   llmCalls: number;
   /** Details of each merge performed */
   merges: Array<{
+    project?: string;
+    canonicalId?: string;
+    duplicateId?: string;
     canonical: string;
     duplicate: string;
     tier: 1 | 2 | 3;
@@ -81,6 +85,8 @@ export interface EntityResolutionResult {
 
 /** Internal: entity with optional embedding */
 interface EntityWithEmbedding {
+  id: string;
+  project: string;
   text: string;
   type: string;
   normalized: string;
@@ -125,7 +131,7 @@ function findExactMatches(entities: EntityWithEmbedding[]): MergeGroup[] {
   const groups = new Map<string, EntityWithEmbedding[]>();
 
   for (const entity of entities) {
-    const key = `${entity.normalized}::${entity.type}`;
+    const key = JSON.stringify([entity.project,entity.normalized,entity.type]);
     const group = groups.get(key);
     if (group) {
       group.push(entity);
@@ -187,11 +193,12 @@ function findEmbeddingSimilarPairs(
   // Only entities of the same type can be duplicates, so skip cross-type pairs entirely
   const byType = new Map<string, typeof withEmbeddings>();
   for (const entity of withEmbeddings) {
-    const bucket = byType.get(entity.type);
+    const key = JSON.stringify([entity.project, entity.type]);
+    const bucket = byType.get(key);
     if (bucket) {
       bucket.push(entity);
     } else {
-      byType.set(entity.type, [entity]);
+      byType.set(key, [entity]);
     }
   }
 
@@ -201,12 +208,12 @@ function findEmbeddingSimilarPairs(
   for (const [, bucket] of byType) {
     for (let i = 0; i < bucket.length; i++) {
       const a = bucket[i]!;
-      const keyA = `${a.text}::${a.type}`;
+      const keyA = a.id;
       if (merged.has(keyA)) continue;
 
       for (let j = i + 1; j < bucket.length; j++) {
         const b = bucket[j]!;
-        const keyB = `${b.text}::${b.type}`;
+        const keyB = b.id;
         if (merged.has(keyB)) continue;
 
         const sim = cosineSimilarity(a.embedding!, b.embedding!);
@@ -325,7 +332,7 @@ export async function resolveEntities(
   };
 
   // Step 1: Load all entities
-  const allEntities = await kgOps.searchEntities({ limit: entityLimit });
+  const allEntities = await kgOps.searchEntities({ limit: entityLimit, project: config.project, source: config.sampleIdFilter });
   result.total = allEntities.length;
 
   if (allEntities.length < 2) {
@@ -340,6 +347,7 @@ export async function resolveEntities(
   const entities: EntityWithEmbedding[] = allEntities.map((e) => ({
     text: e.text,
     type: e.type,
+    id: e.id, project: e.project ?? '',
     normalized: e.text.toLowerCase().trim(),
     embedding: e.embedding ? Array.from(e.embedding) : undefined,
   }));
@@ -357,7 +365,7 @@ export async function resolveEntities(
       try {
         const mergeResult = await kgOps.mergeEntities(
           merge.canonical.text, merge.canonical.type,
-          dup.text, dup.type,
+          dup.text, dup.type, dup.project,
         );
         if (!mergeResult.success) {
           logger.warn(
@@ -378,7 +386,7 @@ export async function resolveEntities(
         result.merged++;
         result.merges.push({
           canonical: merge.canonical.text,
-          duplicate: dup.text,
+          duplicate: dup.text, project: dup.project, canonicalId: merge.canonical.id, duplicateId: dup.id,
           tier: 1,
         });
       } catch (err) {
@@ -390,12 +398,8 @@ export async function resolveEntities(
   config.onProgress?.('tier1', entities.length, entities.length);
 
   // Remove merged entities from further consideration
-  const mergedTexts = new Set(
-    result.merges.map((m) => `${m.duplicate}::${entities.find((e) => e.text === m.duplicate)?.type}`),
-  );
-  const remaining = entities.filter(
-    (e) => !mergedTexts.has(`${e.text}::${e.type}`),
-  );
+  const mergedIds = new Set(result.merges.map(m => m.duplicateId));
+  const remaining = entities.filter(e => !mergedIds.has(e.id));
 
   logger.info(`Tier 1: ${result.tier1Merges} exact matches merged, ${remaining.length} remaining`);
 
@@ -439,7 +443,7 @@ export async function resolveEntities(
       try {
         const mergeResult = await kgOps.mergeEntities(
           merge.canonical.text, merge.canonical.type,
-          dup.text, dup.type,
+          dup.text, dup.type, dup.project,
         );
         if (!mergeResult.success) {
           logger.warn(
@@ -457,7 +461,7 @@ export async function resolveEntities(
         result.merged++;
         result.merges.push({
           canonical: merge.canonical.text,
-          duplicate: dup.text,
+          duplicate: dup.text, project: dup.project, canonicalId: merge.canonical.id, duplicateId: dup.id,
           tier: 2,
           similarity: merge.similarity,
         });
@@ -500,7 +504,7 @@ export async function resolveEntities(
           try {
             const mergeResult = await kgOps.mergeEntities(
               canonicalEntity.text, canonicalEntity.type,
-              duplicateEntity.text, duplicateEntity.type,
+              duplicateEntity.text, duplicateEntity.type, duplicateEntity.project,
             );
             if (!mergeResult.success) {
               logger.warn(
@@ -518,7 +522,7 @@ export async function resolveEntities(
             result.merged++;
             result.merges.push({
               canonical: canonicalEntity.text,
-              duplicate: duplicateEntity.text,
+              duplicate: duplicateEntity.text, project: duplicateEntity.project, canonicalId: canonicalEntity.id, duplicateId: duplicateEntity.id,
               tier: 3,
               similarity,
             });
