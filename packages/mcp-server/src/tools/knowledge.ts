@@ -23,6 +23,10 @@ const logger = createLogger({ namespace: 'MCP:Knowledge' });
 // Tool Definitions
 // ============================================================================
 
+export const readFields = {
+  details: { type:'boolean', description:'Include full IDs, all sources, proof, timestamps and metadata.' },
+  offset: { type:'integer', minimum:0, description:'Continue at nextOffset with the same filters.' },
+};
 export const scopeFields = {
   project: { type: 'string', description: 'Knowledge project. Reads include shared entities. This filter does not control access.' },
 };
@@ -52,325 +56,98 @@ export const turnsField = {
   } },
 };
 
-export const storeEntityToolDefinition: ToolDefinition = {
-  name: 'store_entity',
-  description: 'Store a shared or project entity. The first ID for the same project, text and type is kept.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      ...scopeFields, code: writeFields.code, id: writeFields.id, verification: writeFields.verification, evidence: writeFields.evidence, source: { type: 'string' },
-      text: {
-        type: 'string',
-        description: 'Entity text/name (e.g., "Randy", "Project Alpha", "Use Kuzu for storage")',
-      },
-      type: {
-        type: 'string',
-        description: 'Entity type. Common types: Person, Organization, Project, Document, Decision, Convention, Observation, Lesson, Concept, Task, Goal, Constraint, Event, Resource, Technology, Dependency, Service, Pattern, Bug, TechnicalDebt, CodeEntity, Requirement. You may also use custom types when these don\'t fit.',
-      },
-      confidence: {
-        type: 'number',
-        description: 'Confidence score 0-1 (default: 0.9)',
-      },
-      properties: {
-        type: 'object',
-        description: 'Optional additional properties as key-value pairs',
-      },
-    },
-    required: ['text', 'type'],
+export const knowledgeFields = {
+  ...scopeFields, ...readFields, ...writeFields, direction: directionField, turns: turnsField,
+  // Common
+  text: { type: 'string', description: 'Entity text, fact text, conversation, or recall query' },
+  type: { type: 'string', description: 'Entity type (Person, Project, Decision, Concept, etc.) or relationship type' },
+  // Store: entity
+  confidence: { type: 'number', description: 'Confidence score 0-1 (default: 0.9)' },
+  properties: { type: 'object', description: 'Additional key-value properties' },
+  // Store: relationship
+  headText: { type: 'string', description: 'Source entity text' },
+  headType: { type: 'string', description: 'Source entity type' },
+  tailText: { type: 'string', description: 'Target entity text' },
+  tailType: { type: 'string', description: 'Target entity type' },
+  fact: { type: 'string', description: 'Human-readable relationship description' },
+  // Store: extract / ingest
+  extract: { type: 'boolean', description: 'Extract entities from text via LLM' },
+  format: {
+    type: 'string',
+    enum: ['chat', 'timestamped', 'paragraphs', 'auto'],
+    description: 'Conversation format (triggers conversation ingestion)',
   },
+  source: { type: 'string', description: 'Source label on write or source prefix on read' },
+  model: { type: 'string', description: 'LLM model override for extraction (used by store extract, add, ingest_conversation)' },
+  // Recall
+  textContains: { type: 'string', description: 'Substring match filter' },
+  semanticQuery: { type: 'string', description: 'Natural language semantic search' },
+  relationType: { type: 'string', description: 'Filter by relationship type' },
+  limit: { type: 'integer', minimum:1, maximum:1000, description: 'Page size (default 20). Repeat with offset set to nextOffset.' },
+  includeHistory: { type: 'boolean', description: 'Include invalidated facts' },
+  from: { type: 'string', description: 'ISO timestamp for range query start, used with `to` to find facts established or superseded in this period (recall)' },
+  to: { type: 'string', description: 'ISO timestamp for range query end, used with `from` (recall)' },
+  timeline: { type: 'boolean', description: 'If true, return the chronological timeline of this entity including superseded facts (recall)' },
+  speaker: { type: 'string', description: 'Query by speaker, returns entities mentioned by this person during conversation ingestion, e.g. "Alice" (recall)' },
+  includeExpired: { type: 'boolean', description: 'If true, also return facts past their forgetAfter expiration timestamp (recall, default: false)' },
+  // Add
+  input: { type: 'string', description: 'File path, URL, or raw text to ingest (required for action: "add")' },
+  inputType: {
+    type: 'string',
+    enum: ['file', 'url', 'text'],
+    description: 'Override auto-detection for action: "add" (default: auto-detected)',
+  },
+  maxTokens: { type: 'number', description: 'Max tokens per chunk for action: "add" (default: 512)' },
+  // Query_knowledge
+  searchFacts: { type: 'string', description: 'Semantic search on relationship facts/explanations, e.g. "who decided to use JWT?" (query_knowledge)' },
+  at: { type: 'string', description: 'ISO timestamp for point-in-time query. Standalone for recall (returns only facts valid at this moment); combined with semanticQuery for query_knowledge' },
+  // Resolve_entities
+  autoMergeThreshold: { type: 'number', description: 'Minimum similarity for automatic merge without LLM (resolve_entities, default: 0.95)' },
+  candidateThreshold: { type: 'number', description: 'Minimum similarity to consider as an LLM-verification candidate (resolve_entities, default: 0.85)' },
+  // Decay_and_prune
+  prune: { type: 'boolean', description: 'If true, also delete entities below the relevance threshold (decay_and_prune, default: false)' },
+  decayRate: { type: 'number', description: 'Decay rate per run, e.g. 0.013 = 1.3% (decay_and_prune, default: 0.013)' },
+  minAge: { type: 'number', description: 'Minimum age in ms before decay starts (decay_and_prune, default: 604800000 = 7 days)' },
+  minRelevance: { type: 'number', description: 'Minimum relevance threshold: pruning cutoff for decay_and_prune (default: 0.1), or relevance-weighted search filter for recall' },
 };
 
-export const storeRelationshipToolDefinition: ToolDefinition = {
-  name: 'store_relationship',
-  description: 'Store a fact between existing entities. Missing or ambiguous endpoints fail. Changes keep history and retries add sources.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      ...writeFields, source: { type: 'string' }, properties: { type: 'object' },
-      headText: {
-        type: 'string',
-        description: 'Source entity text (e.g., "Randy")',
-      },
-      headType: {
-        type: 'string',
-        description: 'Source entity type (e.g., "Person")',
-      },
-      tailText: {
-        type: 'string',
-        description: 'Target entity text (e.g., "Use Kuzu")',
-      },
-      tailType: {
-        type: 'string',
-        description: 'Target entity type (e.g., "Decision")',
-      },
-      type: {
-        type: 'string',
-        description: 'Relationship type. Common types: RELATES_TO, PART_OF, CONTAINS, DEPENDS_ON, USES, REQUIRES, CREATED, OWNS, WORKS_FOR, KNOWS, CAUSED_BY, LED_TO, SOLVES, BLOCKS, ENABLES, SUPERSEDES, EVOLVED_FROM, DECIDED, SUPPORTS, CONTRADICTS, APPLIES, DOCUMENTED_IN, LEARNED_FROM. You may also use custom types when these don\'t fit.',
-      },
-      confidence: {
-        type: 'number',
-        description: 'Confidence score 0-1 (default: 0.9)',
-      },
-      fact: {
-        type: 'string',
-        description: 'Optional human-readable fact describing this relationship',
-      },
-    },
-    required: ['headText', 'headType', 'tailText', 'tailType', 'type'],
-  },
-};
+type Field = keyof typeof knowledgeFields;
+function tool(name:string, description:string, fields:Field[], required:Field[]=[]): ToolDefinition {
+  const properties=Object.fromEntries([...required,...fields,'details' as const].map(key=>[key,knowledgeFields[key]]));
+  return {name,description,inputSchema:{type:'object',properties,required}};
+}
 
-export const storeFactToolDefinition: ToolDefinition = {
-  name: 'store_fact',
-  description: 'Extract entities and relationships from natural language text using an LLM, then store them in the knowledge graph. Requires an LLM provider (CEREBRAS_API_KEY or OPENROUTER_API_KEY). Use this to remember information from conversations, documents, or any unstructured text.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      ...scopeFields, source: { type: 'string' },
-      text: {
-        type: 'string',
-        description: 'Natural language text to extract knowledge from (e.g., "Randy decided to use Kuzu for graph storage because it supports vector search")',
-      },
-      model: {
-        type: 'string',
-        description: 'LLM model to use for extraction (default: auto-selected based on provider)',
-      },
-    },
-    required: ['text'],
-  },
-};
-
-export const queryKnowledgeToolDefinition: ToolDefinition = {
-  name: 'query_knowledge',
-  description:
-    'Search the knowledge graph for entities. Filter by type, text content, source/provenance, ' +
-    'or use semantic search to find entities by meaning. Returns matching entities with their ' +
-    'ID, project, origin, verification, confidence and relevance. Filters combine before the limit. A failed source lookup returns an error.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      ...scopeFields, direction: directionField, relationType: { type: 'string' },
-      type: {
-        type: 'string',
-        description: 'Filter by entity type (e.g., "Person", "Decision", "Project")',
-      },
-      textContains: {
-        type: 'string',
-        description: 'Filter by text content (case-sensitive substring match)',
-      },
-      semanticQuery: {
-        type: 'string',
-        description:
-          'Natural language query for semantic search — finds entities by meaning, ' +
-          'not just exact text. Requires embeddings to be available.',
-      },
-      source: {
-        type: 'string',
-        description: 'Filter by provenance — returns only entities whose sampleIds contain this prefix (e.g., "meeting-2024-01-15", "slack-engineering")',
-      },
-      searchFacts: {
-        type: 'string',
-        description: 'Semantic search on relationship facts/explanations (not entity names). Finds relationships by meaning, e.g. "who decided to use JWT?" searches the fact embeddings on RELATES_TO edges.',
-      },
-      at: {
-        type: 'string',
-        description:
-          'ISO time. Require an active fact at this instant. Validity includes the start and excludes invalidation, forgetting and expiry.',
-      },
-      limit: {
-        type: 'number',
-        description: 'Maximum results to return (default: 20)',
-      },
-    },
-  },
-};
-
-export const recallToolDefinition: ToolDefinition = {
-  name: 'recall',
-  description: 'Typed recall refreshes relevance. Use query for read-only Cypher. Read current facts in both directions. Use `at` for an instant, `from` and `to` for changes, or `timeline` for history. Speaker results show mentions and do not imply agreement or ownership.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      ...scopeFields, direction: directionField, source: { type: 'string' },
-      text: {
-        type: 'string',
-        description: 'Entity text to recall (e.g., "Randy", "Project Alpha")',
-      },
-      type: {
-        type: 'string',
-        description: 'Optional entity type filter',
-      },
-      relationType: {
-        type: 'string',
-        description: 'Optional relationship type filter (e.g., "DECIDED", "CREATED")',
-      },
-      limit: {
-        type: 'number',
-        description: 'Maximum relationships to return (default: 50)',
-      },
-      includeHistory: {
-        type: 'boolean',
-        description: 'If true, also return invalidated/superseded facts (default: false — only current facts)',
-      },
-      includeExpired: {
-        type: 'boolean',
-        description: 'If true, also return facts that have passed their forgetAfter expiration timestamp (default: false — expired facts are hidden)',
-      },
-      at: {
-        type: 'string',
-        description: 'ISO timestamp for point-in-time query — returns only facts valid at this moment (e.g., "2026-03-01T00:00:00Z")',
-      },
-      from: {
-        type: 'string',
-        description: 'ISO timestamp for range query start — used with `to` to find facts established or superseded in this period',
-      },
-      to: {
-        type: 'string',
-        description: 'ISO timestamp for range query end — used with `from`',
-      },
-      timeline: {
-        type: 'boolean',
-        description: 'If true, return the full chronological timeline of this entity including superseded facts with timestamps',
-      },
-      minRelevance: {
-        type: 'number',
-        description: 'Minimum relevance score (0-1) for relevance-weighted entity search',
-      },
-      speaker: {
-        type: 'string',
-        description: 'Query by speaker — shows mentions and their source, without implying agreement or ownership (e.g., "Alice")',
-      },
-    },
-    required: ['text'],
-  },
-};
-
-export const decayAndPruneToolDefinition: ToolDefinition = {
-  name: 'decay_and_prune',
-  description: 'Run temporal memory maintenance: decay relevance scores for old entities and optionally prune entities below the threshold. Keeps the knowledge graph fresh by deprioritizing stale information.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      prune: {
-        type: 'boolean',
-        description: 'If true, also delete entities with relevance below threshold (default: false — decay only)',
-      },
-      decayRate: {
-        type: 'number',
-        description: 'Decay rate per run, e.g. 0.013 = 1.3% (default: 0.013)',
-      },
-      minAge: {
-        type: 'number',
-        description: 'Minimum age in milliseconds before decay starts (default: 604800000 = 7 days)',
-      },
-      minRelevance: {
-        type: 'number',
-        description: 'Minimum relevance threshold for pruning (default: 0.1)',
-      },
-    },
-  },
-};
-
-export const ingestConversationToolDefinition: ToolDefinition = {
-  name: 'ingest_conversation',
-  description:
-    'Ingest a multi-turn conversation into the knowledge graph. Runs the full episodic pipeline: ' +
-    'chunk into episodes → extract entities/relationships per episode with sliding context for ' +
-    'pronoun resolution → store with embeddings → deduplicate via entity resolution. ' +
-    'Supply text or turns with id, text, optional speaker and time. Missing times stay unknown. SAID records a mention only.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      ...scopeFields, turns: turnsField,
-      text: {
-        type: 'string',
-        description:
-          'Full conversation text. Supports multiple formats:\n' +
-          '- Chat: "Alice: hello\\nBob: hi there"\n' +
-          '- Timestamped: "[2024-01-15 09:00] Alice: hello"\n' +
-          '- Paragraphs: plain text separated by blank lines\n' +
-          '- Auto-detected if format is not specified',
-      },
-      format: {
-        type: 'string',
-        description: 'Conversation format: "chat", "timestamped", "paragraphs", or "auto" (default: "auto")',
-      },
-      source: {
-        type: 'string',
-        description: 'Optional source label for provenance tracking (e.g., "slack-engineering", "meeting-2024-01-15")',
-      },
-      model: {
-        type: 'string',
-        description: 'Optional LLM model override for extraction (default: auto-selected based on provider)',
-      },
-    },
-
-  },
-};
-
-export const resolveEntitiesToolDefinition: ToolDefinition = {
-  name: 'resolve_entities',
-  description: 'Resolve duplicates within each project, optionally restricted to a source. Uses 3-tier matching: exact text → embedding similarity → LLM verification. Merges duplicate entities by transferring relationships and ABOUT edges to the canonical entity.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      ...scopeFields, source: { type: 'string' },
-      autoMergeThreshold: {
-        type: 'number',
-        description: 'Minimum similarity for automatic merge without LLM (default: 0.95)',
-      },
-      candidateThreshold: {
-        type: 'number',
-        description: 'Minimum similarity to consider as candidate for LLM verification (default: 0.85)',
-      },
-    },
-  },
-};
-
-export const addDocumentToolDefinition: ToolDefinition = {
-  name: 'add',
-  description:
-    'Ingest any content into the knowledge graph. Accepts file paths (PDF, DOCX, HTML, CSV, ' +
-    'or any text file), URLs (fetches and extracts), or raw text. Auto-detects format, ' +
-    'chunks into LLM-friendly pieces, extracts entities/relationships, and stores with provenance.',
-  inputSchema: {
-    type: 'object',
-    properties: {
-      ...scopeFields,
-      input: {
-        type: 'string',
-        description: 'File path, URL, or raw text to ingest',
-      },
-      inputType: {
-        type: 'string',
-        description: 'Override auto-detection: "file", "url", or "text"',
-        enum: ['file', 'url', 'text'],
-      },
-      source: {
-        type: 'string',
-        description: 'Source label for provenance tracking (e.g., "quarterly-report-q1")',
-      },
-      maxTokens: {
-        type: 'number',
-        description: 'Max tokens per chunk (default: 512)',
-      },
-      model: {
-        type: 'string',
-        description: 'LLM model for entity extraction',
-      },
-    },
-    required: ['input'],
-  },
-};
-
-export const getKnowledgeStatsToolDefinition: ToolDefinition = {
-  name: 'get_knowledge_stats',
-  description: 'Get statistics about the knowledge graph: total entities, average relevance, low-relevance count, oldest/newest access timestamps.',
-  inputSchema: {
-    type: 'object',
-    properties: {},
-  },
-};
+const provenance:Field[]=['source','confidence','verification','evidence','properties','project','code'];
+const filters:Field[]=['text','type','source','project','direction','relationType','at','limit','offset','textContains'];
+export const storeEntityToolDefinition=tool('store_entity',
+  'Store an entity. The first ID for the same project, text and type is kept.',
+  [...provenance,'id'],['text','type']);
+export const storeRelationshipToolDefinition=tool('store_relationship',
+  'Append a fact between existing entities. A correction replaces the named version.',
+  [...provenance,'fact','reason','headProject','tailProject','turnId','requestId','validAt','invalidAt','forgetAfter','forgetReason','replaces','correction'],
+  ['headText','headType','tailText','tailType','type']);
+export const storeFactToolDefinition=tool('store_fact','Extract and store facts using a configured LLM.',
+  ['project','source','model'],['text']);
+export const queryKnowledgeToolDefinition=tool('query_knowledge',
+  'Search entities and facts. Filters combine before pagination. Semantic queries need embeddings.',
+  [...filters,'semanticQuery','searchFacts']);
+export const recallToolDefinition=tool('recall',
+  'Typed recall refreshes relevance. Request details for full evidence. Speaker results show mentions only.',
+  [...filters,'includeExpired','includeHistory','timeline','speaker','minRelevance','from','to']);
+export const decayAndPruneToolDefinition=tool('decay_and_prune',
+  'Global maintenance. Filters are refused. Optionally delete entities below the relevance threshold.',
+  ['prune','decayRate','minAge','minRelevance']);
+export const ingestConversationToolDefinition=tool('ingest_conversation',
+  'Supply text or turns with id, text, optional speaker and time. Requires an LLM.',
+  ['project','turns','text','format','source','model']);
+export const resolveEntitiesToolDefinition=tool('resolve_entities',
+  'Resolve duplicates within each project by text, embedding and LLM. Merges preserve links.',
+  ['project','source','autoMergeThreshold','candidateThreshold']);
+export const addDocumentToolDefinition=tool('add',
+  'Chunk a document, URL or text and extract entities and relationships using an LLM.',
+  ['project','inputType','source','maxTokens','model'],['input']);
+export const getKnowledgeStatsToolDefinition=tool('get_knowledge_stats',
+  'Global entity counts, relevance and access times.',[]);
 
 // ============================================================================
 // All tool definitions for registration
@@ -529,14 +306,16 @@ export async function handleStoreFact(args: Record<string, unknown>) {
   }
 }
 
-export async function handleQueryKnowledge(args: Record<string, unknown>) {
+type Page = {offset:number; remaining:number; bridges:number; matchingIds?:Set<string|undefined>};
+export async function handleQueryKnowledge(args: Record<string, unknown>, page?: Page) {
   try {
     const filters=relationshipFilters(args,true);
+    if (page) filters.page=page;
     const limit = filters.limit ?? 20;
 
     const filter = {
       type: optionalText(args.type), textContains: optionalText(args.textContains ?? args.text),
-      project:filters.project, source:filters.source,
+      project:filters.project, source:filters.source, ...(page && {page}),
       ...(args.at != null ? { at: knowledgeTime(args.at) } : {}),
     };
     if (args.searchFacts != null && args.semanticQuery != null) throw new Error('Choose entity or fact semantic search');
@@ -548,24 +327,26 @@ export async function handleQueryKnowledge(args: Record<string, unknown>) {
       const facts = await (await getKnowledgeOps()).searchFactsByVector(embedding, limit, {
         ...filters, entityType: filter.type, textContains: filter.textContains, at: filter.at,
       });
-      return { count: facts.length, searchFacts: semantic, facts: facts.map(f => ({
-        ...f, head: `${f.headText} (${f.headType})`, tail: `${f.tailText} (${f.tailType})`, type: f.relationType,
-        validAt: f.validAt != null ? new Date(f.validAt).toISOString() : null,
-      })) };
+      return { count: facts.length, searchFacts: semantic, facts: facts.map(dated) };
     }
     const results = semantic
       ? await (await getKnowledgeOps()).searchEntitiesByVector((await generateEmbedding(semantic)).embedding, limit, filter)
       : filter.source
         ? await (await getKnowledgeOps()).searchEntitiesBySource(filter.source, limit,
-          ...(filter.type || filter.textContains || filter.project || filter.at !== undefined ? [filter] : []))
+          ...(page || filter.type || filter.textContains || filter.project || filter.at !== undefined ? [filter] : []))
         : await knowledgeService.queryKnowledge({ ...filter, limit });
+    const source=filter.source;
+    if (source) for (const entity of results) {
+      entity.sampleIds=entity.sampleIds?.filter(id=>id.startsWith(source)) ?? [];
+      entity.proofs=entity.proofs?.filter(proof=>proof.sampleIds.some(id=>id.startsWith(source))) ?? [];
+    }
     return {
       count: results.length, ...(filter.source ? { source: filter.source } : {}),
       ...(semantic ? { semantic: true } : {}), ...(filter.at !== undefined ? { at: args.at, temporalFiltered: true } : {}),
       entities: results.map(e => ({
         id: e.id, project: e.project, text: e.text, type: e.type, sampleIds: e.sampleIds,
         origin: e.origin, verification: e.verification, evidence: e.evidence, proofs: e.proofs,
-        confidence: e.confidence, relevance: e.relevanceScore, ...(semantic ? { source: 'semantic' } : {}),
+        confidence: e.confidence, relevance: e.relevanceScore,
         createdAt: e.createdAt == null ? null : new Date(e.createdAt).toISOString(),
         lastAccessed: e.lastAccessedAt == null ? null : new Date(e.lastAccessedAt).toISOString(),
       })),
@@ -576,9 +357,15 @@ export async function handleQueryKnowledge(args: Record<string, unknown>) {
   }
 }
 
-export async function handleRecall(args: Record<string, unknown>) {
+function dated(r:{headText:string;headType:string;tailText:string;tailType:string;relationType:string;validAt?:number|null|undefined;invalidAt?:number|null}) {
+  return {...r,head:`${r.headText} (${r.headType})`,tail:`${r.tailText} (${r.tailType})`,type:r.relationType,
+    validAt:r.validAt==null?null:new Date(r.validAt).toISOString(),invalidAt:r.invalidAt==null?null:new Date(r.invalidAt).toISOString()};
+}
+
+export async function handleRecall(args: Record<string, unknown>, page?: Page) {
   try {
     const filters = relationshipFilters(args);
+    if (page) filters.page=page;
     const temporal = { ...filters, entityText: optionalText(args.text), ...(args.type ? { entityType: optionalText(args.type) } : {}) };
     // --- Temporal query: point-in-time ---
     if (args.at != null && !args.speaker) {
@@ -588,15 +375,7 @@ export async function handleRecall(args: Record<string, unknown>) {
         mode: 'point_in_time',
         at: args.at,
         count: results.length,
-        facts: results.map(r => ({
-          ...r,
-          head: `${r.headText} (${r.headType})`,
-          tail: `${r.tailText} (${r.tailType})`,
-          type: r.relationType,
-          confidence: r.confidence,
-          fact: r.fact,
-          validAt: r.validAt != null ? new Date(r.validAt).toISOString() : null,
-        })),
+        facts: results.map(dated),
       };
     }
 
@@ -610,17 +389,7 @@ export async function handleRecall(args: Record<string, unknown>) {
         from: args.from,
         to: args.to,
         count: results.length,
-        changes: results.map(r => ({
-          ...r,
-          change: r.change,
-          head: `${r.headText} (${r.headType})`,
-          tail: `${r.tailText} (${r.tailType})`,
-          type: r.relationType,
-          confidence: r.confidence,
-          fact: r.fact,
-          validAt: r.validAt != null ? new Date(r.validAt).toISOString() : null,
-          invalidAt: r.invalidAt != null ? new Date(r.invalidAt).toISOString() : null,
-        })),
+        changes: results.map(dated),
       };
     }
 
@@ -634,17 +403,7 @@ export async function handleRecall(args: Record<string, unknown>) {
         mode: 'timeline',
         entity: args.text,
         count: results.length,
-        timeline: results.map(r => ({
-          ...r,
-          head: `${r.headText} (${r.headType})`,
-          tail: `${r.tailText} (${r.tailType})`,
-          type: r.relationType,
-          confidence: r.confidence,
-          fact: r.fact,
-          validAt: r.validAt != null ? new Date(r.validAt).toISOString() : null,
-          invalidAt: r.invalidAt != null ? new Date(r.invalidAt).toISOString() : null,
-          isActive: r.isActive,
-        })),
+        timeline: results.map(dated),
       };
     }
 
@@ -657,9 +416,6 @@ export async function handleRecall(args: Record<string, unknown>) {
         count: results.length,
         entities: results.map(e => ({
           ...e,
-          text: e.text,
-          type: e.type,
-          confidence: e.confidence,
           relevance: e.relevanceScore,
           createdAt: new Date(e.createdAt).toISOString(),
         })),
@@ -669,7 +425,7 @@ export async function handleRecall(args: Record<string, unknown>) {
     // --- Relevance-weighted search ---
     if (args.minRelevance != null) {
       const results = await knowledgeService.searchByRelevance({
-        project: filters.project, source: filters.source, type: optionalText(args.type), textContains:optionalText(args.textContains ?? args.text),
+        ...(page && {page}),project: filters.project, source: filters.source, type: optionalText(args.type), textContains:optionalText(args.textContains ?? args.text),
         minRelevance: args.minRelevance as number,
         limit: (args.limit as number | undefined) ?? 50,
       });
@@ -679,10 +435,6 @@ export async function handleRecall(args: Record<string, unknown>) {
         count: results.length,
         entities: results.map(e => ({
           ...e,
-          id: e.id,
-          text: e.text,
-          type: e.type,
-          confidence: e.confidence,
           relevance: e.relevanceScore,
           createdAt: new Date(e.createdAt).toISOString(),
           lastAccessed: new Date(e.lastAccessedAt).toISOString(),
@@ -704,11 +456,14 @@ export async function handleRecall(args: Record<string, unknown>) {
       try {
         const kgOps = await getKnowledgeOps();
         const filtered=filters.source || filters.relationType || filters.direction || filters.textContains;
-        const ids=new Set(result.relationships.flatMap(r=>[r.headId,r.tailId]));
-        const links=filtered || filters.project || filters.limit
-          ? await kgOps.getAboutEdgesForEntity(args.text as string,args.type as string,filtered?2147483647:filters.limit,filters.project)
+        const ids=page?.matchingIds ?? new Set(result.relationships.flatMap(r=>[r.headId,r.tailId]));
+        const links=page || filtered || filters.project || filters.limit
+          ? await kgOps.getAboutEdgesForEntity(args.text as string,args.type as string,page || filtered?2147483647:filters.limit,filters.project)
           : await kgOps.getAboutEdgesForEntity(args.text as string,args.type as string);
-        const bridges=filtered ? links.filter(link=>ids.has(link.entityId)).slice(0,filters.limit ?? 50) : links;
+        const matched=filtered ? links.filter(link=>ids.has(link.entityId)) : links;
+        const start=page?.offset ?? 0, stop=start+(filters.limit ?? 50);
+        const bridges=matched.slice(start,stop);
+        if (page) page.bridges=Math.max(0,matched.length-stop);
         if (bridges.length || filtered) return {...result,bridges};
       } catch (error) {
         logger.warn(`ABOUT enrichment failed: ${toErrorMessage(error)}`);
@@ -724,9 +479,9 @@ export async function handleRecall(args: Record<string, unknown>) {
 
 export async function handleDecayAndPrune(args: Record<string, unknown>) {
   for (const [key,value] of Object.entries(args)) {
-    if (!Object.hasOwn(decayAndPruneToolDefinition.inputSchema.properties ?? {},key))
+    if (!Object.hasOwn(decayAndPruneToolDefinition.inputSchema.properties,key))
       return {error:'Unsupported maintenance argument: '+key};
-    if (key==='prune' ? typeof value!=='boolean' :
+    if (key==='details' || key==='prune' ? typeof value!=='boolean' :
         typeof value!=='number' || !Number.isFinite(value) || value<0 || (key!=='minAge' && value>1))
       return {error:'Invalid maintenance argument: '+key};
   }
@@ -868,14 +623,27 @@ export async function handleGetKnowledgeStats(args: Record<string,unknown>={}) {
 // Handler map (for consolidated.ts)
 // ============================================================================
 
+function paged(handler:(args:Record<string,unknown>,page?:Page)=>Promise<object>) {
+  return async (args:Record<string,unknown>):Promise<object> => {
+    const {offset=0,limit=20}=args;
+    if (typeof offset!=='number' || !Number.isSafeInteger(offset) || offset<0 ||
+        typeof limit!=='number' || !Number.isSafeInteger(limit) || limit<1) return {error:'Invalid offset or limit'};
+    const page={offset,remaining:0,bridges:0};
+    const size=Math.min(1000,limit);
+    const result=await handler({...args,limit:size},page);
+    return {...result,...(page.remaining && {remaining:page.remaining}),...(page.bridges && {remainingBridges:page.bridges}),
+      ...((page.remaining || page.bridges) && {nextOffset:offset+size})};
+  };
+}
+
 export const knowledgeHandlers: Record<string, (args: Record<string, unknown>) => Promise<unknown>> = {
   store_entity: handleStoreEntity,
   store_relationship: handleStoreRelationship,
   store_fact: handleStoreFact,
   add: handleAdd,
   ingest_conversation: handleIngestConversation,
-  query_knowledge: handleQueryKnowledge,
-  recall: handleRecall,
+  query_knowledge: paged(handleQueryKnowledge),
+  recall: paged(handleRecall),
   resolve_entities: handleResolveEntities,
   decay_and_prune: handleDecayAndPrune,
   get_knowledge_stats: handleGetKnowledgeStats,

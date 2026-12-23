@@ -19,7 +19,7 @@ useEmbeddedSandbox(async () => {
 
 const edge = { headText: 'Plan', headType: 'Decision', tailText: 'Quartz', tailType: 'Technology', type: 'USES' };
 beforeEach(async () => {
-  await (await getGraphClient()).ensureIndexes({ embeddingDim: 3 });
+  await (await getGraphClient()).ensureIndexes({ embeddingDim: 3, allowEmbeddingMigration:true });
   const ops = await getKnowledgeOps();
   await (await getGraphClient()).query('MATCH (n:Entity) DETACH DELETE n');
   await ops.createEntity({ text: 'Plan', type: 'Decision', sampleId: 'east' });
@@ -199,4 +199,24 @@ it('stores code references, waits for unique matches and resolves them on refres
   });
   expect(await handleKnowledge({action:'store',text:'Plan',type:'Decision',code:{project:'example',path:'a.ts'}}))
     .toMatchObject({code:{status:'linked'}});
+});
+
+it('pages compact MCP answers and accepts their short versions on corrections',async()=>{
+  const {knowledgeReply}=await import('../knowledge-reply');
+  const ops=await getKnowledgeOps();
+  for(let i=0;i<4;i++) await ops.createRelationship({...edge,source:'s'+i,fact:'rule',validAt:100+i});
+  const read={action:'recall',text:'Plan',type:'Decision',limit:1};
+  const full=await handleKnowledge(read);
+  const compact=knowledgeReply(full,false);
+  expect(compact).not.toMatch(/headId|endpoints|\n|_meta/);
+  expect(JSON.parse(compact)).toMatchObject({relationships:[{tail:'Quartz',source:['s3','s2'],moreProofs:2,moreSources:2}]});
+  expect(JSON.parse(knowledgeReply(full,true)).relationships[0].proofs).toHaveLength(4);
+  const version=JSON.parse(compact).relationships[0].version;
+  expect(version).toMatch(/^[a-f0-9]{12}$/);
+  expect(await handleKnowledge({action:'store',...edge,correction:true,replaces:version,fact:'updated'})).toMatchObject({stored:true});
+  expect(await ops.getRelationships({})).toMatchObject([{fact:'updated'}]);
+  for(const args of [{timeline:true},{includeHistory:true}]) {
+    expect(await handleKnowledge({...read,...args,offset:2})).toMatchObject({remaining:2,nextOffset:3});
+  }
+  expect(await handleKnowledge({action:'query_knowledge',limit:1})).toMatchObject({remaining:1,nextOffset:1});
 });

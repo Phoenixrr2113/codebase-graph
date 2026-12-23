@@ -61,6 +61,7 @@ it('does not delete the duplicate when the incoming-edge transfer fails', async 
   const before = await read();
   await db.query("MATCH (b:Entity {text:'B'}) CREATE (:File)-[:OTHER]->(b)");
   expect(await merge()).toMatchObject({ success: false, deleted: false });
+  expect(await read()).toEqual(expect.arrayContaining(before));
   expect((await read()).length).toBe(before.length + 1);
 });
 
@@ -101,6 +102,11 @@ it('deletes the duplicate only when every transfer step succeeds', async () => {
   expect(spy).toHaveBeenCalledTimes(1);
   spy.mockRestore();
   expect(await ops.searchEntities({ textContains: 'B' })).toEqual([]);
+  expect(await read()).toEqual([
+    {a:'A',kind:'ABOUT',b:null},
+    {a:'A',kind:'RELATES_TO',b:'C'},
+    {a:'C',kind:'RELATES_TO',b:'A'},
+  ]);
 });
 
 it('does not delete the duplicate when the canonical entity does not exist', async () => {

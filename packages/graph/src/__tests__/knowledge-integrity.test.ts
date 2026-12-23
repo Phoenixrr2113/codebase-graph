@@ -303,10 +303,11 @@ it('K23 returns an empty result without a vector index',async()=>{
 });
 
 it.each([true,false])('K02 K08 K09 withdraws mistakes permanently and ignores correction retries, dated=%s',async dated=>{
-  await ops.createRelationship({...edge,...(dated?{forgetAfter:new Date(300).toISOString(),forgetReason:'due'}:{})});
-  const edit={...edge,fact:'fixed',source:'edit',correction:true,replaces:(await ops.getEntityTimeline('Plan'))[0]!.version!};
+  const original={...edge,validAt:dated?100:null};
+  await ops.createRelationship({...original,...(dated?{forgetAfter:new Date(300).toISOString(),forgetReason:'due'}:{})});
+  const edit={...original,fact:'fixed',source:'edit',correction:true,replaces:(await ops.getEntityTimeline('Plan'))[0]!.version!};
   await ops.createRelationship(edit);
-  expect.soft(await ops.queryAtPointInTime(200)).toMatchObject([{fact:'fixed'}]);
+  expect.soft(await ops.queryAtPointInTime(dated?200:Date.now())).toMatchObject([{fact:'fixed',validAt:original.validAt}]);
   if(dated) expect.soft(await ops.queryAtPointInTime(301)).toEqual([]);
   await ops.createRelationship({...edge,fact:'new',validAt:dated?400:null});
   await ops.createRelationship(edit);
@@ -395,6 +396,7 @@ it('targets a correction by version, preserves its deadline and extends the earl
   await ops.createRelationship(edit);
   expect(await ops.queryAtPointInTime(229)).toMatchObject([{fact:'trial'}]);
   expect(await ops.queryAtPointInTime(230)).toMatchObject([{fact:'right',forgetAfter:350,forgetReason:'due',invalidAt:400}]);
+  expect(await ops.queryAtPointInTime(350)).toEqual([]);
   expect(await ops.queryAtPointInTime(401)).toEqual([]);
   expect(await ops.getEntityTimeline('Plan')).toHaveLength(3);
 });

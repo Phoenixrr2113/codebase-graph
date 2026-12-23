@@ -170,7 +170,15 @@ export interface TemporalChangeResult extends TemporalQueryResult {
 export interface FactSearchResult extends TemporalQueryResult { score: number }
 export interface TimelineEntry extends TemporalQueryResult { isActive: boolean }
 
+interface ReadPage { offset: number; remaining: number; matchingIds?: Set<string | undefined> }
+function pageOf<T>(rows:T[], limit:number, page?:ReadPage): T[] {
+  const start=page?.offset ?? 0;
+  if (page) page.remaining=Math.max(0,rows.length-start-limit);
+  return rows.slice(start,start+limit);
+}
+
 export interface EntityFilter {
+  page?: ReadPage;
   exactProject?: boolean;
   project?: string | undefined;
   type?: string | undefined;
@@ -183,6 +191,7 @@ export interface EntityFilter {
 }
 
 export interface RelationshipFilter {
+  page?: ReadPage;
   textContains?: string | undefined;
   entityIds?: string[];
   entityText?: string | undefined;
@@ -501,7 +510,7 @@ const KG_CYPHER = {
            END AS targetValue,
            r.confidence AS confidence, r.method AS method,
            r.created_at AS createdAt
-    ORDER BY r.confidence DESC
+    ORDER BY r.confidence DESC, t.id, t.filePath
     LIMIT $limit
   `,
 
@@ -588,7 +597,7 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
     if (vector) {
       params.vector = vector;
       order = 'score ASC';
-      if (!conditions.length && q.at === undefined) {
+      if (!conditions.length && q.at === undefined && !q.page) {
         match = "CALL db.idx.vector.queryNodes('Entity','embedding',$limit,vecf32($vector)) YIELD node,score WITH node AS n,score";
         extra = ', score';
       } else {
@@ -605,10 +614,16 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
       conditions.push('n.id IN $ids');
     }
     const where = conditions.length ? ' WHERE ' + conditions.join(' AND ') : '';
+    const skip=q.page ? ' SKIP $offset' : '';
+    if (q.page) params.offset=q.page.offset;
     const rows = (await this.client.roQuery<EntitySearchResult>(
       `${match}${where} ${q.at !== undefined ? 'WITH DISTINCT n' : ''}
-       RETURN ${ENTITY_FIELDS}${extra} ORDER BY ${order} LIMIT $limit`, { params },
+       RETURN ${ENTITY_FIELDS}${extra} ORDER BY ${order}, n.id${skip} LIMIT $limit`, { params },
     )).data;
+    if (q.page && rows.length === params.limit) {
+      const count=await this.client.roQuery<{total:number}>(`${match}${where} RETURN count(n) AS total`,{params});
+      q.page.remaining=Math.max(0,(count.data[0]?.total ?? 0)-q.page.offset-rows.length);
+    }
     const source=q.source;
     if (source) for (const row of rows) {
       const proof=row.proofs?.find(p=>p.sampleIds.some(id=>id.startsWith(source)));
@@ -652,7 +667,7 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
       const rows=await this.pair(params);
       if (retryKey && rows.some(r=>r.retry===retryKey)) return;
       const live=rows.filter(r=>!r.withdrawn);
-      const candidates=target ? rows.filter(r=>r.version===target)
+      const candidates=target ? rows.filter(r=>r.version===target || (/^[a-f0-9]{12}$/.test(target!) && r.version.endsWith(target!)))
         : live.length===1 ? live : live.filter(r=>r.validAt===valid && valid!==null);
       if (candidates.length!==1) throw new Error('Name the version to correct with replaces from the timeline');
       const old=candidates[0]!;
@@ -666,15 +681,19 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
         if (rows.some(r=>r.replaces===target && r.request===correction)) return;
         throw new Error('Version already corrected. Name a live version with replaces');
       }
-      const match = replaces ? '' : `MATCH (h)-[candidate:RELATES_TO]->(t)
+      const uniqueRetry=retryKey ? `OPTIONAL MATCH (h)-[seen:RELATES_TO {retry:$key}]->(t)
+        WITH h,t,count(seen) AS retries WHERE retries=0` : '';
+      const match = replaces ? (replaces===target ? '' : `MATCH (h)-[candidate:RELATES_TO]->(t)
+        WHERE candidate.type=$relType AND candidate.version ENDS WITH $suffix
+        WITH h,t,count(candidate) AS matches WHERE matches=1`) : `MATCH (h)-[candidate:RELATES_TO]->(t)
         WHERE candidate.type=$relType AND NOT coalesce(candidate.withdrawn,false)
         WITH h,t,collect(candidate) AS live
         WHERE size(live)=1 OR ($sameStart AND size([r IN live WHERE r.valid_at=$stated])=1)`;
-      guard=`${match} MATCH (h)-[old:RELATES_TO]->(t) WHERE coalesce(old.version,'legacy:'+toString(id(old)))=$target
+      guard=`${uniqueRetry} ${match} MATCH (h)-[old:RELATES_TO]->(t) WHERE coalesce(old.version,'legacy:'+toString(id(old)))=$target
         AND old.type=$relType AND NOT coalesce(old.withdrawn,false)
         AND coalesce(old.expired_at,-1)=$expiry
         SET old.withdrawn=true,old.expired_at=$now WITH h,t`;
-      Object.assign(params,{stated:rel.validAt ?? null,sameStart:old.validAt!=null && old.validAt===rel.validAt,expiry:old.expiredAt ?? -1});
+      Object.assign(params,{suffix:replaces ?? null,stated:rel.validAt ?? null,sameStart:old.validAt!=null && old.validAt===rel.validAt,expiry:old.expiredAt ?? -1});
     }
     if (Math.min(invalid ?? Infinity,deadline ?? Infinity)<=effective) throw new Error('Invalid validity interval');
     const version=now.toString(36)+'-'+String(++sequence).padStart(12,'0')+'-'+randomUUID();
@@ -765,9 +784,13 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
       pairs.get(key)!.push(row);
     }
     const results=[...pairs.values()].flatMap(pair=>resolveFacts(pair,now,q,mode==='timeline'||!!q.includeInvalidated,range));
-    if (vector) return (results as FactSearchResult[]).filter(r=>r.score!=null).sort((a,b)=>a.score-b.score).slice(0,q.limit ?? 50) as unknown as T[];
+    if (q.page) {
+      results.sort((a,b)=>(a.version ?? '').localeCompare(b.version ?? ''));
+      if (mode==='current' && !vector) q.page.matchingIds=new Set(results.flatMap(r=>[r.headId,r.tailId]));
+    }
+    if (vector) return pageOf((results as FactSearchResult[]).filter(r=>r.score!=null).sort((a,b)=>a.score-b.score),q.limit ?? 50,q.page) as unknown as T[];
     if (mode==='timeline' || mode==='point') results.sort((a,b)=>((a.effectiveAt ?? 0)-(b.effectiveAt ?? 0))*(mode==='point'?-1:1));
-    return results.slice(0,q.limit ?? 50) as T[];
+    return pageOf(results,q.limit ?? 50,q.page) as T[];
   }
 
   @trace()
@@ -907,8 +930,8 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
     if (filter.relationType && filter.relationType!=='SAID') return [];
     const all = await this.getRelationships({project:filter.project,source:filter.source,at:filter.at,
       entityText:speakerText,entityType:'Person',direction:'outgoing',relationType:'SAID',limit:Number.MAX_SAFE_INTEGER});
-    const mentions=all.filter(r=>(!filter.entityType || r.tailType===filter.entityType) &&
-      (!filter.entityText || r.tailText===filter.entityText) && (!filter.textContains || r.tailText.includes(filter.textContains))).slice(0,limit);
+    const mentions=pageOf(all.filter(r=>(!filter.entityType || r.tailType===filter.entityType) &&
+      (!filter.entityText || r.tailText===filter.entityText) && (!filter.textContains || r.tailText.includes(filter.textContains))),limit,filter.page);
     if (!mentions.length) return [];
     const result = await this.client.roQuery<EntitySearchResult>(`MATCH (n:Entity) WHERE n.id IN $ids RETURN ${ENTITY_FIELDS}`,
       { params: { ids: mentions.map(m => m.tailId) } });
@@ -939,9 +962,10 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
 
   async queryChangesInRange(from: number, to: number, filter?: RelationshipFilter): Promise<TemporalChangeResult[]> {
     if (knowledgeTime(from)>knowledgeTime(to)) throw new Error('Invalid date range');
-    const all = await this.facts<TemporalChangeResult>({...filter,limit:Number.MAX_SAFE_INTEGER},'range',undefined,{from,to});
+    const {page,...rest}=filter ?? {};
+    const all = await this.facts<TemporalChangeResult>({...rest,limit:Number.MAX_SAFE_INTEGER},'range',undefined,{from,to});
     const time = (r: TemporalChangeResult): number => (r.change === 'established' ? r.effectiveAt : r.invalidAt) ?? 0;
-    return all.sort((a,b) => time(a)-time(b)).slice(0,filter?.limit ?? 100);
+    return pageOf(all.sort((a,b) => time(a)-time(b)),filter?.limit ?? 100,page);
   }
 
   async getEntityTimeline(entityText: string, entityType?: string, filter?: RelationshipFilter): Promise<TimelineEntry[]> {
