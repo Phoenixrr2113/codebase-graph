@@ -209,7 +209,7 @@ it('pages compact MCP answers and accepts their short versions on corrections',a
   const full=await handleKnowledge(read);
   const compact=knowledgeReply(full,false);
   expect(compact).not.toMatch(/headId|endpoints|\n|_meta/);
-  expect(JSON.parse(compact)).toMatchObject({relationships:[{tail:'Quartz',source:['s3','s2'],moreProofs:2,moreSources:2}]});
+  expect(JSON.parse(compact)).toMatchObject({relationships:[{tail:'Quartz',source:'s3',proofs:[{source:'s3',version:expect.any(String)},{source:'s2',version:expect.any(String)}],moreProofs:2,moreSources:2}]});
   expect(JSON.parse(knowledgeReply(full,true)).relationships[0].proofs).toHaveLength(4);
   const version=JSON.parse(compact).relationships[0].version;
   expect(version).toMatch(/^[a-f0-9]{12}$/);
@@ -219,4 +219,26 @@ it('pages compact MCP answers and accepts their short versions on corrections',a
     expect(await handleKnowledge({...read,...args,offset:2})).toMatchObject({remaining:2,nextOffset:3});
   }
   expect(await handleKnowledge({action:'query_knowledge',limit:1})).toMatchObject({remaining:1,nextOffset:1});
+});
+
+it('keeps unverified and withdrawn status in compact history', async () => {
+  const {knowledgeReply}=await import('../knowledge-reply');
+  const ops=await getKnowledgeOps();
+  await ops.createRelationship({...edge,fact:'old'});
+  await ops.createRelationship({...edge,fact:'new',correction:true});
+  const full=await handleKnowledge({action:'recall',text:'Plan',timeline:true});
+  expect(JSON.parse(knowledgeReply(full,false)).timeline).toContainEqual(
+    expect.objectContaining({fact:'old',verified:false,withdrawn:true}));
+});
+
+it('refuses unrecognized and unsupported arguments by name',async()=>{
+  for(const args of [{action:'get_knowledge_stats',source:'bad'},{action:'store',text:'Plan',type:'Decision',sorce:'bad'}]){
+    expect(await handleKnowledge(args)).toMatchObject({error:expect.stringContaining('source' in args?'source':'sorce')});
+  }
+});
+
+it('stores a decision even without a unique code project',async()=>{
+  expect(await handleKnowledge({action:'store',text:'New',type:'Decision',code:{path:'file.ts'}}))
+    .toMatchObject({stored:true,code:{status:'error'}});
+  expect((await (await getKnowledgeOps()).searchEntities({textContains:'New'}))).toHaveLength(1);
 });

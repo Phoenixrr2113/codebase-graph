@@ -12,7 +12,7 @@
  * - get_knowledge_stats: Memory statistics (counts, relevance, age)
  */
 
-import { linkDecision, knowledgeTime, knowledgeService, getKnowledgeOps } from '@codegraph/core';
+import { getActiveProjectPaths, linkDecision, knowledgeTime, knowledgeService, getKnowledgeOps } from '@codegraph/core';
 import { generateEmbedding, isEmbeddingAvailable } from '@codegraph/plugin-nlp';
 import { createLogger, toErrorMessage } from '@codegraph/logger';
 import type { ToolDefinition } from './router';
@@ -213,24 +213,29 @@ function relationshipFilters(args: Record<string, unknown>, search=false): NonNu
   };
 }
 
-function codeReference(args: Record<string,unknown>): Parameters<typeof linkDecision>[3] | undefined {
-  if (args.code === undefined) return;
+async function codeReference(args: Record<string,unknown>): Promise<Parameters<typeof linkDecision>[3]> {
   if (!args.code || typeof args.code !== 'object') throw new Error('Expected code path and project');
   const input = args.code as Record<string,unknown>;
-  const project = optionalText(input.project ?? args.project ?? args.headProject);
+  let project = optionalText(input.project ?? args.headProject ?? args.project);
+  if (!project) {
+    const active = await getActiveProjectPaths();
+    if (active.length !== 1) throw new Error('Specify code.project when there is no single active project');
+    project = active[0];
+  }
   const path = optionalText(input.path);
   const symbol = optionalText(input.symbol);
   if (!project || !path || path.split('/').includes('..')) throw new Error('Expected code path and project');
   return {project,path,...(symbol && {symbol})};
 }
 
-async function withCode<T extends object>(stored:T, code:ReturnType<typeof codeReference>,
+async function withCode<T extends object>(stored:T, args:Record<string,unknown>,
   text:string,type:string,scope?:string):Promise<T & {code?:unknown}> {
-  if (!code) return stored;
+  if (args.code === undefined) return stored;
   try {
+    const code=await codeReference(args);
     return {...stored,code:await linkDecision(text,type,scope,code)};
   } catch (error) {
-    return {...stored,code:{...code,status:'error',reason:toErrorMessage(error)}};
+    return {...stored,code:{status:'error',reason:toErrorMessage(error)}};
   }
 }
 
@@ -242,9 +247,8 @@ export async function handleStoreEntity(args: Record<string, unknown>) {
     if (args.id != null) opts.id = optionalText(args.id)!;
     if (args.confidence != null) opts.confidence = args.confidence as number;
     if (args.properties != null) opts.properties = args.properties as Record<string, unknown>;
-    const code=codeReference(args);
     const result = await knowledgeService.storeEntity(args.text as string, args.type as string, opts);
-    return withCode({ stored: true, ...result },code,result.text,result.type,opts.project);
+    return withCode({ stored: true, ...result },args,result.text,result.type,opts.project);
   } catch (error) {
     logger.error('store_entity failed', error);
     return { error: toErrorMessage(error) };
@@ -274,13 +278,12 @@ export async function handleStoreRelationship(args: Record<string, unknown>) {
     if (args.confidence != null) opts.confidence = args.confidence as number;
     if (args.fact != null) opts.fact = args.fact as string;
     if (args.reason != null) opts.reason=optionalText(args.reason)!;
-    const code=codeReference(args);
     const result=await knowledgeService.storeRelationship(
       args.headText as string, args.headType as string,
       args.tailText as string, args.tailType as string,
       args.type as string, opts,
     );
-    return withCode(result,code,args.headText as string,args.headType as string,opts.headProject);
+    return withCode(result,args,args.headText as string,args.headType as string,opts.headProject);
   } catch (error) {
     logger.error('store_relationship failed', error);
     return { error: toErrorMessage(error) };
@@ -455,16 +458,24 @@ export async function handleRecall(args: Record<string, unknown>, page?: Page) {
     if (args.type != null && args.text != null) {
       try {
         const kgOps = await getKnowledgeOps();
-        const filtered=filters.source || filters.relationType || filters.direction || filters.textContains;
+        const relational=filters.relationType || filters.direction || filters.textContains;
+        const filtered=filters.source || relational;
         const ids=page?.matchingIds ?? new Set(result.relationships.flatMap(r=>[r.headId,r.tailId]));
         const links=page || filtered || filters.project || filters.limit
-          ? await kgOps.getAboutEdgesForEntity(args.text as string,args.type as string,page || filtered?2147483647:filters.limit,filters.project)
+          ? await kgOps.getAboutEdgesForEntity(args.text as string,args.type as string,page || filtered?2147483647:filters.limit,filters.project,{source:filters.source})
           : await kgOps.getAboutEdgesForEntity(args.text as string,args.type as string);
-        const matched=filtered ? links.filter(link=>ids.has(link.entityId)) : links;
+        const eligible=filtered ? links.filter(link=>ids.has(link.entityId) || (!relational && link.sourceMatches)) : links;
+        const matched=eligible.filter(link=>link.targetLabel!=='PendingAbout');
+        const pendingLinks=eligible.length-matched.length;
         const start=page?.offset ?? 0, stop=start+(filters.limit ?? 50);
         const bridges=matched.slice(start,stop);
         if (page) page.bridges=Math.max(0,matched.length-stop);
-        if (bridges.length || filtered) return {...result,bridges};
+        if (filters.source || filters.project) {
+          const touched=new Set(result.relationships.flatMap(r=>[r.headId,r.tailId]));
+          const extra=bridges.map(b=>b.entityId).filter((id):id is string=>!!id && !touched.has(id));
+          if (extra.length) await kgOps.touchEntity(args.text as string,args.type as string,filters.project,extra);
+        }
+        if (bridges.length || filtered || pendingLinks) return {...result,bridges,...(pendingLinks && {pendingLinks})};
       } catch (error) {
         logger.warn(`ABOUT enrichment failed: ${toErrorMessage(error)}`);
       }
@@ -514,6 +525,8 @@ export async function handleIngestConversation(args: Record<string, unknown>): P
         try {
         if (!item || typeof item !== 'object' || !('id' in item) || !('text' in item)) throw new Error('Expected turn id and text');
         const turn = item as Record<string,unknown>;
+        const unknown = Object.keys(turn).find(key=>!Object.hasOwn(turnsField.items.properties,key) && key!=='timestamp');
+        if (unknown) throw new Error('Unsupported argument: '+unknown);
         const speaker = optionalText(turn.speaker);
         const timestamp = optionalText(turn.time ?? turn.timestamp);
         if (timestamp) knowledgeTime(timestamp);
@@ -522,7 +535,7 @@ export async function handleIngestConversation(args: Record<string, unknown>): P
       });
     }
     if (args.format != null) opts.format = args.format as string;
-    if (args.source != null) opts.source = args.source as string;
+    if (args.source != null) opts.source = optionalText(args.source)!;
     if (args.model != null) opts.model = args.model as string;
 
     // Wrap ingestConversation to match IngestConversationFn signature
@@ -556,7 +569,7 @@ export async function handleAdd(args: Record<string, unknown>) {
     const opts: { project?: string; inputType?: 'file' | 'url' | 'text'; source?: string; maxTokens?: number; model?: string } = {};
     if (args.project != null) opts.project = optionalText(args.project)!;
     if (args.inputType != null) opts.inputType = args.inputType as 'file' | 'url' | 'text';
-    if (args.source != null) opts.source = args.source as string;
+    if (args.source != null) opts.source = optionalText(args.source)!;
     if (args.maxTokens != null) opts.maxTokens = args.maxTokens as number;
     if (args.model != null) opts.model = args.model as string;
 
@@ -636,7 +649,8 @@ function paged(handler:(args:Record<string,unknown>,page?:Page)=>Promise<object>
   };
 }
 
-export const knowledgeHandlers: Record<string, (args: Record<string, unknown>) => Promise<unknown>> = {
+type Handler = (args: Record<string, unknown>) => Promise<unknown>;
+const handlers: Record<string, Handler> = {
   store_entity: handleStoreEntity,
   store_relationship: handleStoreRelationship,
   store_fact: handleStoreFact,
@@ -648,3 +662,17 @@ export const knowledgeHandlers: Record<string, (args: Record<string, unknown>) =
   decay_and_prune: handleDecayAndPrune,
   get_knowledge_stats: handleGetKnowledgeStats,
 };
+
+// Both grouped and raw calls use the selected action's advertised fields.
+export const knowledgeHandlers: Record<string, Handler> = Object.fromEntries(
+  knowledgeToolDefinitions.map(({name,inputSchema}) => [name, async (args:Record<string,unknown>) => {
+    const unsupported = Object.keys(args).filter(key => !Object.hasOwn(inputSchema.properties,key));
+    if (args.code && typeof args.code === 'object') {
+      const fields = writeFields.code.properties;
+      for (const key of Object.keys(args.code)) if (!Object.hasOwn(fields,key)) unsupported.push('code.'+key);
+    }
+    if (args.source !== undefined && typeof args.source !== 'string') return {error:'Invalid source'};
+    if (unsupported.length) return {error:'Unsupported arguments for '+name+': '+unsupported.join(', ')};
+    return handlers[name]!(args);
+  }]),
+);

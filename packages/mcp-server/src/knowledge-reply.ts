@@ -5,19 +5,30 @@ function date(value: unknown): string | undefined {
   return new Date(value).toISOString().replace(/T00:00:00\.000Z$/, '');
 }
 
-function summary(row: Row, subject: unknown, scope: unknown): Row {
+function shortId(version: unknown): string | undefined {
+  return typeof version === 'string' ? version.replace(/^.*-([0-9a-f]{12})$/, '$1') : undefined;
+}
+
+function summary(row: Row, subject: unknown, scope: unknown, ambiguous: Set<unknown>): Row {
   const { headText, tailText, headProject, tailProject, version, fact, reason, change, isActive } = row;
-  const sources = [...new Set([row.source, ...(Array.isArray(row.sampleIds) ? row.sampleIds : [])])].filter(
-    (s) => s && s !== 'unknown',
-  );
-  const proofs = Array.isArray(row.proofs) ? row.proofs : [];
-  const receipts = proofs.slice(0,2).flatMap((p:Row)=>p.evidence ? [{source:p.source,evidence:p.evidence}] : []);
-  const extra = sources.length > 2 || proofs.length > 2;
+  const proofs: Row[] = Array.isArray(row.proofs) ? row.proofs : [];
+  const sources = [...new Set([row.source, ...(Array.isArray(row.sampleIds) ? row.sampleIds : [])]
+    .filter(s => s && s !== 'unknown'))];
+  const sourceCount = new Set([...sources,...proofs.map(p=>p.source).filter(s=>s && s!=='unknown')]).size;
+  const receipts = proofs.slice(0,2).flatMap(p=>{
+    if (!p.evidence && proofs.length===1) return [];
+    return [{source:p.source, evidence:p.evidence, version:shortId(p.version), reason:p.reason,
+      validAt:date(p.validAt), invalidAt:date(p.invalidAt), confidence:p.confidence,
+      verified:p.verification===undefined ? undefined : p.verification==='verified'}];
+  });
+  const extra = sourceCount > 2 || proofs.length > 2;
   return {
     ...(headText
       ? {
           head: headText !== subject ? headText : undefined,
           tail: tailText !== subject || headText === tailText ? tailText : undefined,
+          headType: ambiguous.has(headText) ? row.headType : undefined,
+          tailType: ambiguous.has(tailText) ? row.tailType : undefined,
           type: row.relationType,
           ...(headProject === tailProject
             ? { project: scope ? undefined : headProject }
@@ -30,12 +41,14 @@ function summary(row: Row, subject: unknown, scope: unknown): Row {
     change,
     isActive,
     withdrawn: row.withdrawn || undefined,
-    ...(change || isActive !== undefined ? { invalidAt: date(row.invalidAt), forgetAfter: date(row.forgetAfter) } : {}),
+    invalidAt: date(row.invalidAt),
+    forgetAfter: date(row.forgetAfter),
+    expired: typeof row.forgetAfter === 'number' && row.forgetAfter <= Date.now() || undefined,
     source: sources.length > 1 ? sources.slice(0, 2) : sources[0],
     verified: row.verification === 'verified',
-    version: typeof version === 'string' ? version.replace(/^.*-([0-9a-f]{12})$/, '$1') : undefined,
+    version: shortId(version),
     proofs: receipts.length ? receipts : undefined,
-    moreSources: sources.length > 2 ? sources.length - 2 : undefined,
+    moreSources: sourceCount > 2 ? sourceCount - 2 : undefined,
     moreProofs: proofs.length > 2 ? proofs.length - 2 : undefined,
     ...(extra && { more: 'details:true' }),
   };
@@ -58,8 +71,16 @@ export function knowledgeReply(value: unknown, details: boolean): string {
     )
       return;
     if (!Array.isArray(item)) return item;
-    if (['facts', 'timeline', 'changes', 'relationships', 'entities'].includes(key))
-      return item.map((r: Row) => summary(r, subject, sharedScope));
+    if (['facts', 'timeline', 'changes', 'relationships', 'entities'].includes(key)) {
+      const types = new Map<unknown,unknown>();
+      const ambiguous = new Set<unknown>();
+      for (const row of item) for (const side of ['head','tail']) {
+        const name = row[side+'Text'], type = row[side+'Type'];
+        if (types.has(name) && types.get(name)!==type) ambiguous.add(name);
+        types.set(name,type);
+      }
+      return item.map((r: Row) => summary(r, subject, sharedScope, ambiguous));
+    }
     if (key === 'bridges')
       return item.map((r: Row) => ({
         project: r.project === sharedScope ? undefined : r.project,

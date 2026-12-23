@@ -273,7 +273,7 @@ class KnowledgeServiceImpl {
     if (options?.type) {
       const {type,project} = options;
       const filtered = project !== undefined || options.source || options.at !== undefined ||
-        options.direction || options.relationType || options.limit !== undefined || options.textContains;
+        options.direction || options.relationType || (!options.page && options.limit !== undefined) || options.textContains;
       const ids = rels.flatMap(r => [
         r.headText === text && r.headType === type && r.headId,
         r.tailText === text && r.tailType === type && r.tailId,
