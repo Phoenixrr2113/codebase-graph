@@ -135,3 +135,43 @@ it('watches known files and picks up new files and commits on project refresh', 
   expect(await names()).toEqual(['extra', 'finish', 'prepare']);
   expect(await commits()).toContainEqual({ hash: latest });
 });
+
+it('recovers file and symbol links after interruption, reports unresolved targets and honors removal', async () => {
+  const root = await project('recovery');
+  commit(root, 'Add declaration');
+  await refresh(root);
+  const ops = await getKnowledgeOps();
+  await ops.createEntity({ text: 'Choice', type: 'Decision', project: 'east' });
+  for (const [label, value] of [['Function', (await functions())[0]!.id], ['File', root + '/item.ts']] as const) {
+    expect(await ops.createAboutEdge({
+      entityText: 'Choice', entityType: 'Decision', project: 'east', targetLabel: label,
+      targetKey: label === 'File' ? 'filePath' : 'id', targetValue: value,
+      confidence: 1, method: 'manual', crossEncoderScore: 0.75,
+    })).toBe(true);
+  }
+  const read = async () => (await db.roQuery(
+    'MATCH (:Entity)-[a:ABOUT]->(t) RETURN labels(t)[0] AS label, properties(a) AS props ORDER BY label',
+  )).data;
+  const saved = await read();
+  const write = db.query.bind(db);
+  const stop = vi.spyOn(db, 'query').mockImplementation(async (query, options) => {
+    const result = await write(query, options);
+    if (query.includes('DETACH DELETE owned')) throw new Error('interrupted after clear');
+    return result;
+  });
+  const failed = await indexProject(root, { client: db, force: true, embeddings: false, concurrency: 1 });
+  stop.mockRestore();
+  expect(failed.success).toBe(false);
+  expect(await functions()).toEqual([]);
+  resetKnowledgeOps();
+  await closeGraphClient();
+  db = await getGraphClient();
+  await refresh(root, true);
+  expect(await read()).toEqual(saved);
+  await writeFile(root + '/item.ts', 'export function changed() {}');
+  const changed = await indexProject(root, { client: db, force: true, embeddings: false, concurrency: 1 });
+  expect(changed.errorMessages.join(' ')).toContain('Unresolved ABOUT');
+  const { createOperations } = await import('@codegraph/graph');
+  await createOperations(db).deleteProject(changed.projectId);
+  expect(await read()).toEqual([]);
+});

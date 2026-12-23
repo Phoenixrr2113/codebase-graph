@@ -9,7 +9,9 @@ import { simpleGit, type SimpleGit, type LogResult, type DefaultLogFields } from
 import { createOperations, type GraphClient } from '@codegraph/graph';
 import type { CommitEntity, HistoryWindowOptions } from '@codegraph/types';
 import { createLogger } from '@codegraph/logger';
-import { relative, resolve, join } from 'node:path';
+import { execFileSync } from 'node:child_process';
+import { registerPlugins, parseCode, getLanguageForExtension, extractEntitiesForFile } from './pipeline';
+import { extname, relative, resolve, join } from 'node:path';
 import { realpath } from 'node:fs/promises';
 
 const logger = createLogger({ namespace: 'core:gitSync' });
@@ -131,25 +133,35 @@ async function setMetadata(client: GraphClient, key: string, value: string): Pro
  */
 const EMPTY_TREE_HASH = '4b825dc642cb6eb9a060e54bf8d69288fbee4904';
 
-/**
- * Resolve the revision to diff a commit against: its parent (`<hash>^`) for
- * a normal commit, or the empty tree for a root commit. A root commit has
- * no parent, so `<hash>^` is not a valid revision and `git diff` exits 128 -
- * that failure used to be silently swallowed by a blanket .catch(), which
- * meant a repo's first commit never got MODIFIED_IN/INTRODUCED_IN edges for
- * its files.
- */
-async function resolveDiffBase(git: SimpleGit, commitHash: string): Promise<string> {
-  try {
-    const revList = await git.raw(['rev-list', '--parents', '-n', '1', commitHash]);
-    // Output is "<commit> [<parent> ...]" - a root commit has no parent, so
-    // there is exactly one token.
-    const tokens = revList.trim().split(/\s+/).filter(Boolean);
-    return tokens.length > 1 ? `${commitHash}^` : EMPTY_TREE_HASH;
-  } catch (err) {
-    logger.warn(`Could not determine parent commit for ${commitHash}, assuming it has one: ${err instanceof Error ? err.message : String(err)}`);
-    return `${commitHash}^`;
+// Read changed blobs together, without a checkout. An unavailable or
+// unparseable parent is unknown, never evidence that a declaration was absent.
+function declarations(root: string, blobs: Set<string>): Map<string, string> {
+  const contents = new Map<string, string>();
+  if (!blobs.size) return contents;
+  const data = execFileSync('git', ['cat-file', '--batch'], {
+    cwd: root, input: [...blobs].join('\n') + '\n', maxBuffer: 32 * 1024 * 1024,
+  });
+  let offset = 0;
+  for (const hash of blobs) {
+    const newline = data.indexOf(10, offset);
+    const [id, type, bytes] = data.toString('ascii', offset, newline).split(' ');
+    const size = Number(bytes);
+    if (id !== hash || type !== 'blob' || !Number.isSafeInteger(size)) break;
+    offset = newline + 1;
+    if (size <= 512 * 1024) contents.set(hash, data.toString('utf8', offset, offset + size));
+    offset += size + 1;
   }
+  return contents;
+}
+
+function symbolIds(file: string, content: string | undefined): Set<string> | undefined {
+  const ext = extname(file);
+  const language = getLanguageForExtension(ext);
+  if (!language || content === undefined) return;
+  const { rootNode } = parseCode(content, language, ext);
+  if (rootNode.hasError) return;
+  const e = extractEntitiesForFile(rootNode, file);
+  return new Set([...e.functions, ...e.classes, ...e.interfaces, ...e.types, ...e.components, ...e.variables].map(x => x.id));
 }
 
 /**
@@ -381,6 +393,17 @@ export async function syncGitHistory(
     // Process oldest first for proper ordering
     const commits = [...log.all].reverse();
 
+    registerPlugins();
+    const last = new Map<string, { hash: string; ids: Set<string> }>();
+    const shallow = (await git.raw(['rev-parse','--is-shallow-repository'])).trim() === 'true';
+    const parents = new Map<string,string[]>();
+    for (let i=0; i<commits.length; i+=500) {
+      const lines = await git.raw(['rev-list','--parents','--no-walk', ...commits.slice(i,i+500).map(c => c.hash)]);
+      for (const line of lines.trim().split('\n')) {
+        const [hash, ...ids] = line.split(' ');
+        if (hash) parents.set(hash, ids);
+      }
+    }
     for (const commit of commits) {
       try {
         const commitEntity: CommitEntity = {
@@ -398,37 +421,44 @@ export async function syncGitHistory(
           ? commit.date
           : earlierIso(earliestProcessedDate, commit.date);
 
-        // Get files changed in this commit with status (A=added, M=modified, D=deleted).
-        // diffBase is the commit's parent, or the empty tree for a root commit
-        // (see resolveDiffBase) - a root commit has no parent to diff against.
-        const diffBase = await resolveDiffBase(git, commit.hash);
-
-        const diffSummary = await git
-          .diffSummary([diffBase, commit.hash])
-          .catch((err: unknown) => {
-            logger.warn(`Could not compute diff stats for commit ${commit.hash}: ${err instanceof Error ? err.message : String(err)}`);
-            return null;
-          });
-
-        // Get name-status for INTRODUCED_IN / DELETED_IN detection
-        const nameStatus = await git
-          .raw(['diff', '--name-status', diffBase, commit.hash])
-          .catch((err: unknown) => {
-            logger.warn(`Could not compute name-status for commit ${commit.hash}: ${err instanceof Error ? err.message : String(err)}`);
-            return '';
-          });
-
-        // Parse name-status into a map: filePath → status
+        const bases = parents.get(commit.hash);
+        if (!bases) throw new Error('Missing Git parent metadata');
+        const diffBase = bases[0] ?? EMPTY_TREE_HASH;
+        // One NUL-delimited diff supplies both blob IDs and line counts.
+        const nameStatus = await git.raw(['diff', '--raw', '--numstat', '--no-abbrev', '-z', diffBase, commit.hash]);
         const statusMap = new Map<string, string>();
-        for (const line of nameStatus.split('\n')) {
-          const match = line.match(/^([AMDRC])\t(.+)/);
-          if (match && match[2] && match[1]) {
-            statusMap.set(match[2], match[1]);
-          }
+        const changes = new Map<string, { before: string; after: string }>();
+        const blobs = new Set<string>();
+        const fields = nameStatus.split('\0');
+        let i = 0;
+        while (fields[i]?.startsWith(':')) {
+          const [oldMode, mode, before, after, status] = fields[i++]!.split(' ');
+          const path = fields[i++]!;
+          if (!status || !before || !after) continue;
+          if (/^[RC]/.test(status)) { i++; continue; }
+          statusMap.set(path, status);
+          if (!['A','M'].includes(status) || bases.length > 1 || (shallow && diffBase === EMPTY_TREE_HASH)
+            || !mode?.startsWith('100') || (status === 'M' && !oldMode?.startsWith(':100'))
+            || !getLanguageForExtension(extname(path)) || relative(realIndexedRoot, resolve(repoRoot,path)).startsWith('..')
+            || /(?:^|\/)(?:\.env|private|credentials?|secrets?)(?:[./]|$)/i.test(path)) continue;
+          changes.set(path, { before, after });
+          if (status === 'M' && last.get(path)?.hash !== before) blobs.add(before);
+          blobs.add(after);
+        }
+        let contents = new Map<string,string>();
+        try {
+          contents = declarations(repoRoot, blobs);
+        } catch (error) {
+          logger.warn(`Declaration history unavailable for ${commit.hash}: ${String(error)}`);
         }
 
-        if (diffSummary) {
-          for (const file of diffSummary.files) {
+        while (i < fields.length - 1) {
+            const stat = /^(\d+|-)\t(\d+|-)\t(.*)$/s.exec(fields[i++]!);
+            if (!stat) continue;
+            // Rename and copy records carry two additional NUL-separated names.
+            if (!stat[3]) i++;
+            const file = { file: stat[3] || fields[i++]! };
+            if (!file.file) continue;
             // file.file is relative to repoRoot (git's convention), not to
             // repoPath. Resolve it against repoRoot to get the file's real
             // (symlink-resolved) absolute path, since repoRoot itself came
@@ -452,12 +482,8 @@ export async function syncGitHistory(
             // root it was given (see createFileEntityFromContent()).
             const filePath = join(indexedRoot, relativeToIndexedRoot);
 
-            const linesAdded = includeStats
-              ? (file as { insertions?: number }).insertions
-              : undefined;
-            const linesRemoved = includeStats
-              ? (file as { deletions?: number }).deletions
-              : undefined;
+            const linesAdded = includeStats && stat[1] !== '-' ? Number(stat[1]) : undefined;
+            const linesRemoved = includeStats && stat[2] !== '-' ? Number(stat[2]) : undefined;
 
             try {
               await ops.createModifiedInEdge(filePath, commit.hash, linesAdded, linesRemoved);
@@ -466,13 +492,21 @@ export async function syncGitHistory(
               // File may not be in the graph (not indexed) — expected
             }
 
-            // INTRODUCED_IN: file was added in this commit
             const status = statusMap.get(file.file);
-            if (status === 'A') {
+            const change = changes.get(file.file);
+            if (change) {
               try {
-                await ops.createIntroducedInEdgesForFile(filePath, commit.hash);
-              } catch {
-                // Entities may not exist yet
+                const saved = last.get(file.file);
+                const before = status === 'A' ? new Set<string>()
+                  : saved?.hash === change.before ? saved.ids : symbolIds(filePath, contents.get(change.before));
+                const after = symbolIds(filePath, contents.get(change.after));
+                if (after) last.set(file.file, { hash: change.after, ids: after });
+                if (before && after) {
+                  const added = [...after].filter(id => !before.has(id));
+                  if (added.length) await ops.createIntroducedInEdgesForFile(filePath, commit.hash, added);
+                }
+              } catch (error) {
+                logger.warn(`Cannot attribute declarations in ${file.file}: ${String(error)}`);
               }
             }
 
@@ -484,7 +518,6 @@ export async function syncGitHistory(
                 // Entities may already be gone
               }
             }
-          }
         }
       } catch (commitError) {
         const errorMsg = `Error processing commit ${commit.hash}: ${commitError}`;

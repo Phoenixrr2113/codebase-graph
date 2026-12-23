@@ -773,7 +773,18 @@ async function runProjectIndex(rootPath: string, options: IndexProjectOptions): 
         // Non-fatal — will regenerate all embeddings
       }
       logger.info('Full reindex: clearing existing project data for fast CREATE path');
-      await ops.deleteProject(existingProject.id);
+      // Move each link in one graph write. Keep its owning project through
+      // interrupted rebuilds, including a second force run before recovery.
+      const params = { id: existingProject.id };
+      await graphClient.query(`
+        MATCH (e:Entity)-[a:ABOUT]->(target)
+        WHERE target.projectId=$id AND NOT target:PendingAbout
+        CREATE (e)-[saved:ABOUT]->(:PendingAbout {projectId:$id, targetLabel:labels(target)[0],
+          symbolId:target.id, path:target.filePath})
+        SET saved=properties(a) DELETE a`, { params });
+      const pending = await graphClient.roQuery('MATCH (p:PendingAbout {projectId:$id}) RETURN p.path LIMIT 1', { params });
+      if (pending.data.length) await ops.deleteProject(existingProject.id, true);
+      else await ops.deleteProject(existingProject.id);
     }
     // Re-create the project node after clear. deleteProject() above DETACH
     // DELETEs it, so it must exist again before the chunk loop below calls
@@ -952,6 +963,25 @@ async function runProjectIndex(rootPath: string, options: IndexProjectOptions): 
         logger.warn(`Document bulk write failed: ${err instanceof Error ? err.message : err}`);
         totalErrors += allDocuments.length;
       }
+    }
+
+    // Retry pending links on incremental runs too. Restore and remove each
+    // pending record atomically, so an interruption cannot duplicate it.
+    const params = { id: project.id };
+    await graphClient.query(`
+      MATCH (e:Entity)-[saved:ABOUT]->(p:PendingAbout {projectId:$id})
+      MATCH (target) WHERE target.projectId=$id AND p.targetLabel IN labels(target)
+        AND ((target:File AND target.filePath=p.path) OR (NOT target:File AND target.id=p.symbolId))
+      WITH e,saved,p,collect(target) AS targets WHERE size(targets)=1
+      WITH e,saved,p,targets[0] AS target
+      CREATE (e)-[link:ABOUT]->(target) SET link=properties(saved)
+      DETACH DELETE p`, { params });
+    const unresolved = await graphClient.roQuery<{ target: string; path: string }>(
+      'MATCH (p:PendingAbout {projectId:$id}) RETURN coalesce(p.symbolId,p.targetLabel) AS target,p.path AS path', { params });
+    for (const row of unresolved.data) {
+      const message = `Unresolved ABOUT link for ${row.target} in ${row.path}`;
+      logger.warn(message);
+      errorMessages.push(message);
     }
 
     // Embeddings (runs after all structure is committed)

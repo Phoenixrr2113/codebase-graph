@@ -1417,7 +1417,7 @@ export interface GraphOperations {
   upsertProject(project: ProjectEntity): Promise<void>;
   getProjects(): Promise<ProjectEntity[]>;
   getProjectByRoot(rootPath: string): Promise<ProjectEntity | null>;
-  deleteProject(projectId: string): Promise<void>;
+  deleteProject(projectId: string, preserveLinks?: boolean): Promise<void>;
   linkProjectFile(projectId: string, filePath: string): Promise<void>;
 
   /** Get all file paths and hashes for a project (for incremental indexing) */
@@ -1433,8 +1433,8 @@ export interface GraphOperations {
     complexityDelta?: number
   ): Promise<void>;
 
-  /** Create INTRODUCED_IN edges from all entities in a file to a commit */
-  createIntroducedInEdgesForFile(filePath: string, commitHash: string): Promise<number>;
+  /** Attribute only declarations proven new in this file */
+  createIntroducedInEdgesForFile(filePath: string, commitHash: string, symbolIds?: string[]): Promise<number>;
 
   /** Create DELETED_IN edges from all entities in a file to a commit */
   createDeletedInEdgesForFile(filePath: string, commitHash: string): Promise<number>;
@@ -2698,9 +2698,11 @@ class GraphOperationsImpl implements GraphOperations {
   }
 
   @trace()
-  async deleteProject(projectId: string): Promise<void> {
+  async deleteProject(projectId: string, preserveLinks?: boolean): Promise<void> {
     await this.reconcileFileStubs(null);
-    await this.client.query(CYPHER.DELETE_PROJECT, { params: { id: projectId } });
+    await this.client.query(preserveLinks
+      ? 'MATCH (owned) WHERE owned.projectId=$id AND NOT owned:PendingAbout AND NOT owned:Project DETACH DELETE owned'
+      : CYPHER.DELETE_PROJECT, { params: { id: projectId } });
   }
 
   @trace()
@@ -2750,20 +2752,16 @@ class GraphOperationsImpl implements GraphOperations {
   }
 
   @trace()
-  async createIntroducedInEdgesForFile(filePath: string, commitHash: string): Promise<number> {
-    const params = { filePath, commitHash };
-    try {
-      await this.client.query(
-        `MATCH (f:File {filePath: $filePath})-[:CONTAINS]->(e)
-         MATCH (c:Commit {hash: $commitHash})
-         MERGE (e)-[:INTRODUCED_IN]->(c)`,
-        { params }
-      );
-      return 1;
-    } catch {
-      // No entities in this file — expected
-      return 0;
-    }
+  async createIntroducedInEdgesForFile(filePath: string, commitHash: string, symbolIds?: string[]): Promise<number> {
+    if (!symbolIds?.length) return 0;
+    const result = await this.client.query<{ count: number }>(
+      `MATCH (f:File {filePath: $filePath})-[:CONTAINS]->(e)
+       WHERE e.id IN $symbolIds
+       MATCH (c:Commit {hash: $commitHash})
+       MERGE (e)-[:INTRODUCED_IN]->(c) RETURN count(e) AS count`,
+      { params: { filePath, commitHash, symbolIds } },
+    );
+    return result.data[0]?.count ?? 0;
   }
 
   @trace()

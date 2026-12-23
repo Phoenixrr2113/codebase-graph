@@ -535,7 +535,7 @@ const KG_CYPHER = {
   /** Get all ABOUT edges for a knowledge entity (entity → code nodes) */
   GET_ABOUT_FOR_ENTITY: `
     MATCH (e:Entity)-[r:ABOUT]->(t)
-    WHERE e.text = $entityText AND e.type = $entityType
+    WHERE e.text = $entityText AND e.type = $entityType AND NOT t:PendingAbout
       AND ($project IS NULL OR coalesce(e.scope,-1) IN [-1, $project])
     RETURN e.text AS entityText, e.type AS entityType, e.id AS entityId, CASE WHEN coalesce(e.scope,-1)=-1 THEN '' ELSE e.scope END AS project, t.id AS targetId,
            labels(t)[0] AS targetLabel,
