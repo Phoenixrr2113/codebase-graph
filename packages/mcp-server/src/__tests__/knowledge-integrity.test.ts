@@ -159,3 +159,22 @@ it('R2-14 R2-15 R2-17 combines recall filters, falls back offline and names the 
     {id:'one',text:'ok'},{id:'two',text:'bad',time:'2025-02-30'},
   ]})).toMatchObject({error:expect.stringMatching(/turn 2/i)});
 });
+
+it('reports only the proof of the selected mention, even with a verified target', async () => {
+  const ops = await getKnowledgeOps();
+  await ops.createEntity({text:'Lee',type:'Person'});
+  await ops.createEntity({text:'Plan',type:'Decision',sampleId:'other',verification:'verified',evidence:'receipt'});
+  await ops.createRelationship({headText:'Lee',headType:'Person',type:'SAID',tailText:'Plan',tailType:'Decision',source:'notes',fact:'trial'});
+  const reply=await handleKnowledge({action:'recall',speaker:'Lee',source:'notes'});
+  expect(reply).toMatchObject({entities:[{fact:'trial',verification:'unverified',sampleIds:['notes']}]});
+  expect(JSON.stringify(reply)).not.toContain('receipt');
+});
+
+it('refuses every unsupported maintenance argument before decay or deletion',async()=>{
+  const db=await getGraphClient();
+  await db.query('MATCH (n:Entity) SET n.relevanceScore=0.3,n.lastAccessedAt=1');
+  for(const extra of [{source:'east'},{type:'Decision'},{extract:false},{limit:1},{unknown:0},{prune:'false'},{decayRate:-1},{minAge:-1},{minRelevance:2}]){
+    expect(await handleKnowledge({action:'decay_and_prune',prune:true,minRelevance:0.9,...extra})).toHaveProperty('error');
+  }
+  expect((await db.roQuery('MATCH (n:Entity) RETURN n.relevanceScore AS score')).data).toEqual([{score:0.3},{score:0.3}]);
+});

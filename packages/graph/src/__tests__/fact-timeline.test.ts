@@ -53,11 +53,11 @@ it('compares 3000 fixed seeds, including 300 persisted sequences, at every milli
                   ...pair,
                   source: e.id,
                   fact: e.fact,
-                  correction: true,
+                  validAt: e.date, correction: true,
                   replaces: target.version,
                 });
               rows.push({
-                ...target,
+                ...target, validAt: e.date, effectiveAt: e.date!,
                 source: e.id,
                 version: e.id,
                 replaces: target.version,
@@ -66,7 +66,7 @@ it('compares 3000 fixed seeds, including 300 persisted sequences, at every milli
               });
               target.withdrawn = true;
             } else if (persist)
-              await expect(ops.createRelationship({ ...pair, correction: true, replaces: 'missing' })).rejects.toThrow(
+              await expect(ops.createRelationship({ ...pair, validAt: e.date, correction: true, replaces: 'missing' })).rejects.toThrow(
                 /correct/,
               );
           } else {

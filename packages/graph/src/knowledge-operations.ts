@@ -41,7 +41,7 @@ interface Evidence {
 }
 
 function trust(input: Evidence & { properties?: Record<string, unknown> }): QueryParams {
-  if ('confidence' in input && input.confidence!=null && !Number.isFinite(input.confidence)) throw new Error('Invalid confidence');
+  if ('confidence' in input && input.confidence!=null && (typeof input.confidence !== 'number' || !(input.confidence >= 0 && input.confidence <= 1))) throw new Error('Invalid confidence');
   const origin = input.origin === 'extracted' ? 'extracted' : 'stated';
   const evidence = input.evidence ?? input.properties?.['evidence'];
   if (evidence!=null) validateStrings({evidence});
@@ -154,9 +154,7 @@ export interface RelationshipResult extends Evidence {
   forgetAfter?: number | null;
 }
 
-export type SpeakerMention = EntitySearchResult & Pick<RelationshipResult, 'source' | 'turnId' | 'turns' | 'validAt'> & {
-  fact?: string | null;
-};
+export type SpeakerMention = Omit<EntitySearchResult,'proofs'> & RelationshipResult;
 
 export interface TemporalQueryResult extends RelationshipResult {
   validAt: number | null;
@@ -654,7 +652,7 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
       if (candidates.length!==1) throw new Error('Name the version to correct with replaces from the timeline');
       const old=candidates[0]!;
       target=old.version;
-      if (valid==null || !replaces) { valid=old.validAt; effective=old.effectiveAt; }
+      if (valid==null) { valid=old.validAt; effective=old.effectiveAt; }
       if (rel.invalidAt===undefined) invalid=old.expiredAt==null ? old.invalidAt : Math.min(old.invalidAt ?? Infinity,old.expiredAt);
       if (rel.forgetAfter===undefined) deadline=old.forgetAfter ?? null;
       if (rel.forgetReason===undefined) reason=old.forgetReason ?? null;
@@ -662,11 +660,15 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
         if (rows.some(r=>r.replaces===target && r.request===correction)) return;
         throw new Error('Version already corrected. Name a live version with replaces');
       }
-      if (effective!==old.effectiveAt && rows.some(r=>r!==old && !r.withdrawn &&
-          Math.min(effective,old.effectiveAt)<=r.effectiveAt && r.effectiveAt<=Math.max(effective,old.effectiveAt)))
-        throw new Error('Correction overlaps another assertion');
-      guard=`MATCH (h)-[old:RELATES_TO]->(t) WHERE coalesce(old.version,'legacy:'+toString(id(old)))=$target
-        AND NOT coalesce(old.withdrawn,false) SET old.withdrawn=true,old.expired_at=$now WITH h,t`;
+      const match = replaces ? '' : `MATCH (h)-[candidate:RELATES_TO]->(t)
+        WHERE candidate.type=$relType AND NOT coalesce(candidate.withdrawn,false)
+        WITH h,t,collect(candidate) AS live
+        WHERE size(live)=1 OR ($sameStart AND size([r IN live WHERE r.valid_at=$stated])=1)`;
+      guard=`${match} MATCH (h)-[old:RELATES_TO]->(t) WHERE coalesce(old.version,'legacy:'+toString(id(old)))=$target
+        AND old.type=$relType AND NOT coalesce(old.withdrawn,false)
+        AND coalesce(old.expired_at,-1)=$expiry
+        SET old.withdrawn=true,old.expired_at=$now WITH h,t`;
+      Object.assign(params,{stated:rel.validAt ?? null,sameStart:old.validAt!=null && old.validAt===rel.validAt,expiry:old.expiredAt ?? -1});
     }
     if (Math.min(invalid ?? Infinity,deadline ?? Infinity)<=effective) throw new Error('Invalid validity interval');
     const version=now.toString(36)+'-'+String(++sequence).padStart(12,'0')+'-'+randomUUID();
@@ -907,7 +909,7 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
     const byId = new Map(result.data.map(e => [e.id,e]));
     return mentions.flatMap(m => {
       const entity = byId.get(m.tailId ?? '');
-      return entity ? [{ ...entity, fact: m.fact, source: m.source ?? m.sampleIds?.[0], turnId: m.turnId, turns: m.turns, validAt: m.validAt }] : [];
+      return entity ? [{ ...entity, ...m, proofs: m.proofs ?? [], sampleIds: m.sampleIds ?? [], source: m.source ?? m.sampleIds?.[0] }] : [];
     });
   }
 

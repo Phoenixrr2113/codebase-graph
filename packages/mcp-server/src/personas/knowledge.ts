@@ -184,6 +184,7 @@ export async function handleKnowledge(args: Record<string, unknown>): Promise<un
   }
 
   const { action: _action, extract: _extract, ...forwardArgs } = args;
+  if (action === 'decay_and_prune' && 'extract' in args) return { error: 'Unsupported maintenance argument: extract' };
   if (forwardArgs.limit !== undefined) {
     forwardArgs.limit = clampLimit(forwardArgs.limit as number | undefined);
   }

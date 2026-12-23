@@ -386,14 +386,14 @@ it('keeps both proofs and their sources after merging aliases',async()=>{
   expect((await current())[0]?.proofs?.map(c=>c.evidence).sort()).toEqual(['north receipt','south receipt']);
 });
 
-it('targets a correction by version, preserves its deadline and never revives an older value',async()=>{
+it('targets a correction by version, preserves its deadline and extends the earlier rule only until the corrected start',async()=>{
   await ops.createRelationship(edge);
   await ops.createRelationship({...edge,fact:'later',validAt:200,invalidAt:400,forgetAfter:new Date(350).toISOString(),forgetReason:'due'});
   const version=(await ops.queryAtPointInTime(220))[0]!.version!;
   const edit={...edge,fact:'right',correction:true,replaces:version,validAt:230,source:'edit'};
   await ops.createRelationship(edit);
   await ops.createRelationship(edit);
-  expect(await ops.queryAtPointInTime(229)).toEqual([]);
+  expect(await ops.queryAtPointInTime(229)).toMatchObject([{fact:'trial'}]);
   expect(await ops.queryAtPointInTime(230)).toMatchObject([{fact:'right',forgetAfter:350,forgetReason:'due',invalidAt:400}]);
   expect(await ops.queryAtPointInTime(401)).toEqual([]);
   expect(await ops.getEntityTimeline('Plan')).toHaveLength(3);
@@ -431,16 +431,31 @@ it('leaves the entire alias intact on a refused merge',async()=>{
   expect(await read()).toEqual(before);
 });
 
-it('refuses to move a correction into another interval without changing history', async () => {
+it.each([200, 250])('moves a correction to %i across a merged assertion and back', async validAt => {
   await ops.createRelationship(edge);
-  await ops.createRelationship({ ...edge, fact: 'second', validAt: 200 });
-  const before = await ops.getEntityTimeline('Plan');
-  for (const validAt of [200, 250]) {
-    await expect(ops.createRelationship({
-      ...edge, correction: true, replaces: before[0]!.version!, validAt, invalidAt: 300, fact: 'edited',
-    })).rejects.toThrow(/overlap/i);
-    expect(await ops.getEntityTimeline('Plan')).toEqual(before);
-  }
+  await ops.createEntity({...tail,text:'Alias'});
+  await ops.createRelationship({ ...edge, tailText:'Alias', fact: 'second', validAt: 200 });
+  const [first] = await ops.getEntityTimeline('Plan');
+  await ops.mergeEntities(tail.text,tail.type,'Alias',tail.type);
+  await ops.createRelationship({
+    ...edge, correction: true, replaces: first!.version!, validAt, invalidAt: 300, fact: 'edited',
+  });
+  const [edited]=await currentAt(validAt);
+  expect(edited?.fact).toBe('edited');
+  await ops.createRelationship({...edge, correction:true, replaces:edited!.version!, validAt:150, fact:'correct'});
+  expect(await currentAt(175)).toMatchObject([{fact:'correct'}]);
+  expect(await currentAt(260)).toMatchObject([{fact:'second'}]);
+  expect((await ops.getEntityTimeline('Plan')).filter(r=>r.withdrawn)).toHaveLength(2);
+  function currentAt(at:number) { return ops.queryAtPointInTime(at); }
+});
+
+it('keeps valid rows and a 45 KB fact around rejected confidence and oversized keys',async()=>{
+  const huge='雪'.repeat(15000);
+  const result=await ops.importEntitiesAndRelationships(
+    [{...head,text:huge},{...head,text:'bad',confidence:7},{...head,text:'good'}],
+    [{...edge,confidence:-1},{...edge,fact:huge},{...edge,type:'AFTER'}],'batch');
+  expect(result.outcomes?.map(r=>r.stored)).toEqual([false,false,true,false,true,true]);
+  expect((await current()).map(r=>r.fact)).toContain(huge);
 });
 
 it('R2-02 R2-19 checks endpoints in the append itself across a tail merge and interrupted retries',async()=>{

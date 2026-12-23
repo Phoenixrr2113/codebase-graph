@@ -695,14 +695,15 @@ export async function handleRecall(args: Record<string, unknown>) {
 }
 
 export async function handleDecayAndPrune(args: Record<string, unknown>) {
-  if (args.project!=null) return {error:'Project-scoped maintenance is unsupported'};
+  for (const [key,value] of Object.entries(args)) {
+    if (!Object.hasOwn(decayAndPruneToolDefinition.inputSchema.properties ?? {},key))
+      return {error:'Unsupported maintenance argument: '+key};
+    if (key==='prune' ? typeof value!=='boolean' :
+        typeof value!=='number' || !Number.isFinite(value) || value<0 || (key!=='minAge' && value>1))
+      return {error:'Invalid maintenance argument: '+key};
+  }
   try {
-    const opts: { prune?: boolean; decayRate?: number; minAge?: number; minRelevance?: number } = {};
-    if (args.prune != null) opts.prune = args.prune as boolean;
-    if (args.decayRate != null) opts.decayRate = args.decayRate as number;
-    if (args.minAge != null) opts.minAge = args.minAge as number;
-    if (args.minRelevance != null) opts.minRelevance = args.minRelevance as number;
-    const result = await knowledgeService.decayAndPrune(opts);
+    const result = await knowledgeService.decayAndPrune(args);
     return {
       ...result,
       message: `Decayed ${result.decayed} entities${args.prune ? `, pruned ${result.pruned}` : ''}`,

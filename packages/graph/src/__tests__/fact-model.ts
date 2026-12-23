@@ -38,25 +38,28 @@ export function scenario(seed: number): Event[] {
 
 export function model(): { slots: (Event | undefined)[]; apply: (e: Event) => Event | undefined } {
   const slots: (Event | undefined)[] = ticks.map(() => undefined);
-  const starts = new Set<number>();
+  const events: Event[] = [];
   function apply(e: Event): Event | undefined {
     if (e.kind === 'retry') return;
-    const start = e.kind === 'invalidate' ? e.now : (e.date ?? e.now);
-    const prev = slots[start];
-    if (e.kind === 'invalidate' || e.kind === 'correct') {
-      if (!prev) return;
-      for (const t of ticks)
-        if (slots[t] === prev) {
-          if (e.kind === 'correct') slots[t] = e;
-          else if (t >= start) slots[t] = undefined;
-        }
-      return prev;
+    let previous: Event | undefined;
+    if (e.kind === 'invalidate') {
+      previous = slots[e.now];
+      if (previous) previous.end = e.now;
+    } else {
+      if (e.kind === 'correct') {
+        previous = events.slice().reverse().find(row => !row.end && !row.deadline);
+        if (!previous) return;
+        events.splice(events.indexOf(previous), 1);
+      }
+      events.push(e);
     }
-    starts.add(start);
-    const stop = ticks.find((t) => t > start && starts.has(t)) ?? ticks.length;
-    slots.fill(undefined, start, stop);
-    slots.fill(e, start, Math.min(stop, e.end ?? Infinity, e.deadline ?? Infinity));
-    return;
+    slots.fill(undefined);
+    for (const row of [...events].sort((a,b) => (a.date ?? a.now) - (b.date ?? b.now))) {
+      const start = row.date ?? row.now;
+      slots.fill(undefined, start);
+      slots.fill(row, start, Math.min(row.end ?? ticks.length, row.deadline ?? ticks.length));
+    }
+    return previous;
   }
   return { slots, apply };
 }

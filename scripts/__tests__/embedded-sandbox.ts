@@ -1,3 +1,4 @@
+import { tmpdir } from 'node:os';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { afterAll, beforeAll, vi } from 'vitest';
 
@@ -6,7 +7,7 @@ export function useEmbeddedSandbox(close: () => Promise<void>): void {
   const cwd = process.cwd();
   let root: string;
   beforeAll(async () => {
-    root = await mkdtemp('/tmp/kg-');
+    root = await mkdtemp(tmpdir() + '/kg-');
     process.chdir(root);
     vi.stubEnv('HOME', root);
     vi.stubEnv('CODEGRAPH_DRIVER', 'falkordblite');

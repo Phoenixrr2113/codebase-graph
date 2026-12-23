@@ -37,15 +37,13 @@ export function resolveFacts(
   range?: { from: number; to: number },
 ): TemporalQueryResult[] {
   const rows = history || range ? [...records].sort(compare) : records;
-  // A replacement that starts earlier already covers the withdrawn boundary.
-  const replacements = new Map(rows.filter((r) => r.replaces).map((r) => [r.replaces, r.effectiveAt]));
-  const visible = rows.filter((r) => !r.withdrawn || (replacements.get(r.version) ?? Infinity) > r.effectiveAt);
+  const visible = rows.filter(r => !r.withdrawn);
   let winner: Assertion | undefined;
   for (const row of visible) {
     if (row.effectiveAt > at) continue;
     if (!winner || compare(row, winner) > 0) winner = row;
   }
-  const active = winner && !winner.withdrawn && at < end(winner, filter.includeExpired);
+  const active = winner && at < end(winner, filter.includeExpired);
   if (history || range) {
     const boundaries = new Map(visible.map((r, i) => [r, visible[i + 1]?.effectiveAt]));
     return rows.flatMap((row): (TemporalQueryResult & { change?: string })[] => {
@@ -71,7 +69,7 @@ export function resolveFacts(
   for (const row of visible.sort((a, b) => compare(b, a))) {
     if (row.effectiveAt > at) continue;
     const stop = end(row, filter.includeExpired);
-    if (row.withdrawn || row.fact !== winner.fact || stop < nextStart) break;
+    if (row.fact !== winner.fact || stop < nextStart) break;
     if (at < stop && matches(row, filter.source)) support.push(row);
     nextStart = row.effectiveAt;
   }
