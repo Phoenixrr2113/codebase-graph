@@ -123,3 +123,39 @@ it('K09 K12 returns only matching mention evidence and never answers with a with
   expect(await handleKnowledge({action:'recall',text:'Plan',type:'Decision',includeExpired:true}))
     .toMatchObject({relationships:[{fact:'right'}]});
 });
+
+it('R2-01 R2-11 R2-13 refuses global work and narrows writes and code links',async()=>{
+  const db=await getGraphClient(),ops=await getKnowledgeOps();
+  for (const project of ['east','west']) {
+    await ops.createEntity({text:'Plan',type:'Decision',project});
+    await ops.createEntity({text:'Quartz',type:'Technology',project});
+    await db.query('CREATE (:Function {id:$project,name:$project})',{params:{project:'target-'+project}});
+    expect(await ops.createAboutEdge({entityText:'Plan',entityType:'Decision',project,targetLabel:'Function',targetKey:'id',
+      targetValue:'target-'+project,method:'manual',confidence:1})).toBe(true);
+    expect(await handleKnowledge({action:'store',...edge,project,source:project,fact:project})).toMatchObject({stored:true});
+  }
+  for(const input of [{...edge,tailProject:'west'},{...edge,type:undefined}])
+    expect(await handleKnowledge({action:'store',...input,project:'east'})).toHaveProperty('error');
+  expect(await ops.getRelationships({includeInvalidated:true})).toHaveLength(2);
+  const args={action:'recall',type:'Decision',text:'Plan'};
+  expect(await handleKnowledge({...args,source:'east'})).toMatchObject({bridges:[{targetId:'target-east'}]});
+  expect(await handleKnowledge({...args,source:'missing'})).toMatchObject({bridges:[],relationships:[]});
+  await db.query('MATCH (e:Entity) SET e.relevanceScore=0.05');
+  for (const action of ['decay_and_prune','get_knowledge_stats'])
+    expect(await handleKnowledge({action,project:'east',prune:true})).toHaveProperty('error');
+  expect(await ops.searchEntities({})).toHaveLength(6);
+});
+
+it('R2-14 R2-15 R2-17 combines recall filters, falls back offline and names the bad turn',async()=>{
+  const args={action:'recall',type:'Decision'};
+  expect(await handleKnowledge({...args,speaker:'Nobody'})).toMatchObject({count:0});
+  expect(await handleKnowledge({...args,relationType:'NONE'})).toMatchObject({relationshipCount:0});
+  const nlp=await import('@codegraph/plugin-nlp');
+  const offline=vi.spyOn(nlp,'isEmbeddingAvailable').mockReturnValue(false);
+  try {
+    expect(await handleKnowledge({...args,semanticQuery:'Plan',textContains:'Plan'})).toMatchObject({count:1});
+  } finally {offline.mockRestore();}
+  for(const action of ['store','ingest_conversation']) expect(await handleKnowledge({action,turns:[
+    {id:'one',text:'ok'},{id:'two',text:'bad',time:'2025-02-30'},
+  ]})).toMatchObject({error:expect.stringMatching(/turn 2/i)});
+});

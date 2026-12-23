@@ -132,7 +132,7 @@ Use headProject and tailProject for scoped endpoints. Explicit ends leave gaps. 
 function detectStoreHandler(args: Record<string, unknown>): string {
   if (args.format || args.turns) return 'ingest_conversation';
   if (args.extract) return 'store_fact';
-  if (args.headText && args.tailText) return 'store_relationship';
+  if (args.headText != null || args.tailText != null || args.headType != null || args.tailType != null) return 'store_relationship';
   return 'store_entity';
 }
 
@@ -140,6 +140,8 @@ function detectStoreHandler(args: Record<string, unknown>): string {
  * Auto-detect which recall handler to use based on params.
  */
 function detectRecallHandler(args: Record<string, unknown>): string {
+  if (args.speaker != null || args.timeline || args.from != null || args.to != null || args.minRelevance != null) return 'recall';
+  if (!args.searchFacts && !args.semanticQuery && (args.relationType || args.direction || args.includeHistory || args.includeExpired)) return 'recall';
   if (args.searchFacts || args.semanticQuery || args.textContains || (args.type && !args.text)) return 'query_knowledge';
   return 'recall';
 }

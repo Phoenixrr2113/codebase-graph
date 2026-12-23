@@ -28,6 +28,8 @@ export const scopeFields = {
 };
 export const writeFields = {
   id: { type: 'string', description: 'Stable entity ID. Reuse only for the same project, text and type.' },
+  requestId: { type:'string', description:'Retry identity for a relationship write.' },
+  turnId: { type:'string', description:'Turn within the supplied source.' },
   headProject: { type: 'string', description: 'Head project. Omit for a shared head.' },
   tailProject: { type: 'string', description: 'Tail project. Omit for a shared tail.' },
   validAt: { type: 'string', description: 'ISO effective date. Earlier assertions fill historical intervals.' },
@@ -35,7 +37,7 @@ export const writeFields = {
   forgetAfter: { type: 'string', description: 'ISO forgetting deadline.' },
   forgetReason: { type: 'string', description: 'Why the fact should be forgotten.' },
   replaces: { type:'string', description:'Version from the timeline to correct. With a version, validAt supplies a replacement start.' },
-  correction: { type: 'boolean', description: 'Withdraw and replace the assertion covering validAt, preserving its interval.' },
+  correction: { type: 'boolean', description: 'Correct a version. Use replaces from the timeline when several versions exist.' },
   verification: { type: 'string', enum: ['verified','unverified'], description: 'Defaults to unverified. Verification requires evidence, independent of confidence.' },
   evidence: { type: 'string', description: 'Reference to evidence checked by the caller.' },
 };
@@ -390,7 +392,7 @@ export const knowledgeToolDefinitions: ToolDefinition[] = [
 
 function optionalText(value: unknown): string | undefined {
   if (value == null) return undefined;
-  if (typeof value !== 'string' || !value.trim()) throw new Error('Expected a nonempty string');
+  if (typeof value !== 'string' || !value.trim() || value.includes('\0')) throw new Error('Expected a nonempty string');
   return value;
 }
 
@@ -405,10 +407,24 @@ function evidenceFields(args: Record<string, unknown>): {
     ...(verification ? { verification } : {}), ...(args.properties ? { properties: args.properties as Record<string,unknown> } : {}) };
 }
 
-function relationshipFilters(args: Record<string, unknown>): NonNullable<Parameters<typeof knowledgeService.queryAtPointInTime>[1]> {
+function relationshipFilters(args: Record<string, unknown>, search=false): NonNullable<Parameters<typeof knowledgeService.queryAtPointInTime>[1]> {
+  const has=(...names:string[]):boolean=>names.some(name=>args[name]!=null && args[name]!==false);
+  const range=has('from','to');
+  const speaker=has('speaker');
+  const relations=has('relationType','direction');
+  if (range && (args.from==null || args.to==null)) throw new Error('A range requires from and to');
+  if ([range,speaker,!!args.timeline,has('minRelevance')].filter(Boolean).length>1 ||
+      (has('at') && (range || !!args.timeline || has('minRelevance'))) ||
+      (has('includeHistory','includeExpired') && (search || has('at','speaker','timeline','minRelevance') || range)) ||
+      (search && (range || has('timeline','speaker','minRelevance') || (!args.searchFacts && relations))) ||
+      (!search && has('semanticQuery','searchFacts')) || (speaker && has('direction')) ||
+      (has('minRelevance') && (relations || (has('text') && has('textContains')))) ||
+      (args.timeline && !args.text) || (search && has('text') && has('textContains')))
+    throw new Error('Unsupported combination of knowledge filters');
   const direction = args.direction;
   if (direction != null && direction !== 'both' && direction !== 'incoming' && direction !== 'outgoing') throw new Error('Invalid direction');
   return {
+    ...(args.textContains != null ? {textContains:optionalText(args.textContains)} : {}),
     ...(args.project != null ? { project: optionalText(args.project) } : {}),
     ...(args.source != null ? { source: optionalText(args.source) } : {}),
     ...(args.relationType != null ? { relationType: optionalText(args.relationType) } : {}),
@@ -438,9 +454,17 @@ export async function handleStoreRelationship(args: Record<string, unknown>) {
     const opts: NonNullable<Parameters<typeof knowledgeService.storeRelationship>[5]> = {
       ...evidenceFields(args), headProject: optionalText(args.headProject), tailProject: optionalText(args.tailProject),
     };
+    const project=optionalText(args.project);
+    if (project) {
+      if ((opts.headProject && opts.headProject!==project) || (opts.tailProject && opts.tailProject!==project))
+        throw new Error('Endpoint conflicts with project');
+      opts.headProject=opts.tailProject=project;
+    }
+    if (args.requestId!=null) opts.requestId=optionalText(args.requestId)!;
+    if (args.turnId!=null) opts.turnId=optionalText(args.turnId)!;
     if (args.validAt != null) opts.validAt = knowledgeTime(args.validAt);
-    if (args.invalidAt != null) opts.invalidAt = knowledgeTime(args.invalidAt);
-    if (args.forgetAfter != null) opts.forgetAfter = new Date(knowledgeTime(args.forgetAfter)).toISOString();
+    if (args.invalidAt !== undefined) opts.invalidAt = args.invalidAt===null ? null : knowledgeTime(args.invalidAt);
+    if (args.forgetAfter !== undefined) opts.forgetAfter = args.forgetAfter===null ? null : new Date(knowledgeTime(args.forgetAfter)).toISOString();
     if (args.forgetReason != null) opts.forgetReason = optionalText(args.forgetReason)!;
     if (args.correction != null && typeof args.correction !== 'boolean') throw new Error('Invalid correction flag');
     opts.correction = args.correction === true;
@@ -479,20 +503,22 @@ export async function handleStoreFact(args: Record<string, unknown>) {
 
 export async function handleQueryKnowledge(args: Record<string, unknown>) {
   try {
-    const limit = (args.limit as number | undefined) ?? 20;
+    const filters=relationshipFilters(args,true);
+    const limit = filters.limit ?? 20;
 
     const filter = {
       type: optionalText(args.type), textContains: optionalText(args.textContains ?? args.text),
-      project: optionalText(args.project), source: optionalText(args.source),
+      project:filters.project, source:filters.source,
       ...(args.at != null ? { at: knowledgeTime(args.at) } : {}),
     };
     if (args.searchFacts != null && args.semanticQuery != null) throw new Error('Choose entity or fact semantic search');
-    const semantic = optionalText(args.semanticQuery ?? args.searchFacts);
+    const requested=optionalText(args.semanticQuery ?? args.searchFacts);
+    const semantic=requested && !args.searchFacts && filter.textContains && !isEmbeddingAvailable() ? undefined : requested;
     if (semantic && !isEmbeddingAvailable()) throw new Error('Semantic search requires embeddings');
     if (args.searchFacts != null && semantic) {
       const { embedding } = await generateEmbedding(semantic);
       const facts = await (await getKnowledgeOps()).searchFactsByVector(embedding, limit, {
-        ...relationshipFilters(args), entityType: filter.type, textContains: filter.textContains, at: filter.at,
+        ...filters, entityType: filter.type, textContains: filter.textContains, at: filter.at,
       });
       return { count: facts.length, searchFacts: semantic, facts: facts.map(f => ({
         ...f, head: `${f.headText} (${f.headType})`, tail: `${f.tailText} (${f.tailType})`, type: f.relationType,
@@ -596,7 +622,7 @@ export async function handleRecall(args: Record<string, unknown>) {
 
     // --- Speaker query: what did this person say? ---
     if (args.speaker != null) {
-      const results = await knowledgeService.queryBySpeaker(args.speaker as string, filters.limit ?? 50, { ...filters, ...(args.at != null ? { at: knowledgeTime(args.at) } : {}) });
+      const results = await knowledgeService.queryBySpeaker(optionalText(args.speaker)!, filters.limit ?? 50, { ...temporal, ...(args.at != null ? { at: knowledgeTime(args.at) } : {}) });
       return {
         mode: 'speaker',
         speaker: args.speaker,
@@ -615,7 +641,7 @@ export async function handleRecall(args: Record<string, unknown>) {
     // --- Relevance-weighted search ---
     if (args.minRelevance != null) {
       const results = await knowledgeService.searchByRelevance({
-        project: filters.project, source: filters.source, type: optionalText(args.type),
+        project: filters.project, source: filters.source, type: optionalText(args.type), textContains:optionalText(args.textContains ?? args.text),
         minRelevance: args.minRelevance as number,
         limit: (args.limit as number | undefined) ?? 50,
       });
@@ -646,25 +672,16 @@ export async function handleRecall(args: Record<string, unknown>) {
     const result = await knowledgeService.recall(args.text as string, opts);
 
     // Enrich with ABOUT edges (knowledge → code bridges) if entity type is known
-    if (args.type != null) {
+    if (args.type != null && args.text != null) {
       try {
         const kgOps = await getKnowledgeOps();
-        const aboutEdges = filters.project || filters.limit
-          ? await kgOps.getAboutEdgesForEntity(args.text as string, args.type as string, filters.limit, filters.project)
-          : await kgOps.getAboutEdgesForEntity(args.text as string, args.type as string);
-        if (aboutEdges.length > 0) {
-          return {
-            ...result,
-            bridges: aboutEdges.map(a => ({
-              ...a,
-              targetLabel: a.targetLabel,
-              targetValue: a.targetValue,
-              confidence: a.confidence,
-              method: a.method,
-              createdAt: a.createdAt,
-            })),
-          };
-        }
+        const filtered=filters.source || filters.relationType || filters.direction || filters.textContains;
+        const ids=new Set(result.relationships.flatMap(r=>[r.headId,r.tailId]));
+        const links=filtered || filters.project || filters.limit
+          ? await kgOps.getAboutEdgesForEntity(args.text as string,args.type as string,filtered?2147483647:filters.limit,filters.project)
+          : await kgOps.getAboutEdgesForEntity(args.text as string,args.type as string);
+        const bridges=filtered ? links.filter(link=>ids.has(link.entityId)).slice(0,filters.limit ?? 50) : links;
+        if (bridges.length || filtered) return {...result,bridges};
       } catch (error) {
         logger.warn(`ABOUT enrichment failed: ${toErrorMessage(error)}`);
       }
@@ -678,6 +695,7 @@ export async function handleRecall(args: Record<string, unknown>) {
 }
 
 export async function handleDecayAndPrune(args: Record<string, unknown>) {
+  if (args.project!=null) return {error:'Project-scoped maintenance is unsupported'};
   try {
     const opts: { prune?: boolean; decayRate?: number; minAge?: number; minRelevance?: number } = {};
     if (args.prune != null) opts.prune = args.prune as boolean;
@@ -708,12 +726,15 @@ export async function handleIngestConversation(args: Record<string, unknown>): P
     if (args.project != null) opts.project = optionalText(args.project)!;
     if (args.turns != null) {
       if (!Array.isArray(args.turns)) throw new Error('Expected structured turns');
-      opts.turns = args.turns.map((item: unknown) => {
+      opts.turns = args.turns.map((item: unknown,index:number) => {
+        try {
         if (!item || typeof item !== 'object' || !('id' in item) || !('text' in item)) throw new Error('Expected turn id and text');
         const turn = item as Record<string,unknown>;
         const speaker = optionalText(turn.speaker);
         const timestamp = optionalText(turn.time ?? turn.timestamp);
+        if (timestamp) knowledgeTime(timestamp);
         return { id: optionalText(turn.id)!, text: optionalText(turn.text)!, ...(speaker ? { speaker } : {}), ...(timestamp ? { time: timestamp } : {}) };
+        } catch(error) { throw new Error('Turn '+(index+1)+': '+toErrorMessage(error)); }
       });
     }
     if (args.format != null) opts.format = args.format as string;
@@ -804,7 +825,8 @@ export async function handleResolveEntities(args: Record<string, unknown>) {
   }
 }
 
-export async function handleGetKnowledgeStats() {
+export async function handleGetKnowledgeStats(args: Record<string,unknown>={}) {
+  if (args.project!=null) return {error:'Project-scoped statistics are unsupported'};
   try {
     return await knowledgeService.getKnowledgeStats();
   } catch (error) {
