@@ -220,7 +220,7 @@
           "contract.md": "990a890f1854",
           "packages/graph/src/drivers/falkordb-shared.ts#ensureSchemaImpl": "31e0c1240c5d",
           "packages/graph/src/knowledge-operations.ts": "76146ef45903",
-          "packages/graph/src/__tests__/knowledge-integrity.test.ts": "f82072cbdf48",
+          "packages/graph/src/__tests__/knowledge-integrity.test.ts": "7b2dec490cab",
           "packages/graph/src/__tests__/knowledge-migration.test.ts": "9bdd3cc0d90c",
           "packages/plugin-nlp/src/extract-and-store.ts": "850f72962aba",
           "packages/plugin-nlp/src/entity-resolution.ts": "95bb838cd46c",
@@ -228,7 +228,7 @@
           "packages/plugin-nlp/src/__tests__/knowledge-integrity.test.ts": "34975fe525b5",
           "packages/core/src/documentIngestion.ts": "1a10369eafbf",
           "packages/core/src/knowledgeService.ts": "75aa5e09719c",
-          "packages/graph/src/fact-timeline.ts": "8df362a0d203",
+          "packages/graph/src/fact-timeline.ts": "9eddb605f92f",
           "packages/graph/src/__tests__/fact-timeline.test.ts": "acbec5d351f4",
           "packages/types/src/index.ts#knowledgeTime": "68574113b309",
           "packages/plugin-nlp/src/conversation.ts": "3d55c06d038b"

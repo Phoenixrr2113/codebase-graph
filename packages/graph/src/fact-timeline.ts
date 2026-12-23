@@ -95,10 +95,8 @@ export function transition(versions: Version[], event: FactEvent): Version[] {
         forget_reason: value.forget_reason === undefined ? (old.forget_reason ?? null) : value.forget_reason,
       };
       if (end(value) <= start(value)) throw new Error('Invalid validity interval');
-      if (start(value) < start(old) && live.some((v) => v !== old && start(v) < start(old) && end(v) > start(value)))
-        throw new Error('Correction overlaps an earlier assertion');
-      const next = live.filter((v) => v !== old && start(v) > start(value)).map(start);
-      if (end(value) > Math.min(...next)) throw new Error('Correction overlaps a later assertion');
+      if (live.some((v) => v !== old && Math.max(start(v), start(value)) < Math.min(end(v), end(value))))
+        throw new Error('Correction overlaps another assertion');
       return [
         ...versions.map((v) => (v === old ? { ...v, withdrawn: true, expired_at: value.created_at! } : v)),
         value,

@@ -420,3 +420,15 @@ it('leaves the entire alias intact on a refused merge',async()=>{
   expect(await ops.mergeEntities('Plan',head.type,'Alias',head.type)).toMatchObject({success:false,deleted:false});
   expect(await read()).toEqual(before);
 });
+
+it('refuses to move a correction into another interval without changing history', async () => {
+  await ops.createRelationship(edge);
+  await ops.createRelationship({ ...edge, fact: 'second', validAt: 200 });
+  const before = await ops.getEntityTimeline('Plan');
+  for (const validAt of [200, 250]) {
+    await expect(ops.createRelationship({
+      ...edge, correction: true, replaces: before[0]!.version!, validAt, invalidAt: 300, fact: 'edited',
+    })).rejects.toThrow(/overlap/i);
+    expect(await ops.getEntityTimeline('Plan')).toEqual(before);
+  }
+});
