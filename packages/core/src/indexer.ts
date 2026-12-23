@@ -533,13 +533,15 @@ async function restoreLinks(client: GraphClient, id: string, path?: string): Pro
   const labels=await client.roQuery<{label:string}>(`${pending} RETURN DISTINCT p.targetLabel AS label`,{params});
   for (const {label} of labels.data) {
     if (label!=='File' && ![...SOURCE_SYMBOL_LABELS].some(kind=>kind===label)) continue;
+    // Keep the project check out of index selection. Otherwise FalkorDB
+    // can scan every function in the project for each pending link.
     const key=label==='File' ? 'filePath:p.path' : 'id:p.symbolId';
     const rename=label==='Function' ? `
       OPTIONAL MATCH (:File {filePath:p.path})-[:CONTAINS]->(f:Function)
-      WHERE size(exact)=0 AND f.projectId=$id AND f.startLine=p.line AND size(p.body)<500 AND f.bodySnippet=p.body
+      WHERE size(exact)=0 AND coalesce(f.projectId,null)=$id AND f.startLine=p.line AND size(p.body)<500 AND f.bodySnippet=p.body
       WITH e,saved,p,exact+collect(f) AS targets` : 'WITH e,saved,p,exact AS targets';
     await client.query(`${pending} AND p.targetLabel=$label
-    OPTIONAL MATCH (t:${label} {${key}}) WHERE t.projectId=$id
+    OPTIONAL MATCH (t:${label} {${key}}) WHERE coalesce(t.projectId,null)=$id
     WITH e,saved,p,collect(t) AS exact
     ${rename}
     WITH e,saved,p,targets WHERE size(targets)=1

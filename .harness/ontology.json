@@ -83,7 +83,7 @@
           "packages/graph/src/client.ts": "266c4c8e0b72",
           "packages/graph/src/drivers/falkordb.ts": "8cc838d2f8f5",
           "packages/core/src/setup-status.ts": "aec28127843c",
-          "packages/core/src/indexer.ts": "9987dd6604b3",
+          "packages/core/src/indexer.ts": "55ec70fbaa41",
           "packages/mcp-server/src/tools/configureProjects.ts": "471f70d0e5a1",
           "packages/mcp-server/src/tools/reindex.ts": "b52ca0d12f83",
           "packages/graph/src/drivers/falkordblite.ts": "98e103689a9f",
@@ -339,7 +339,7 @@
         "by": "script",
         "sources": {
           "packages/graph/src/operations.ts": "6fea9d946083",
-          "packages/core/src/indexer.ts#indexProject": "9987dd6604b3",
+          "packages/core/src/indexer.ts#indexProject": "55ec70fbaa41",
           "packages/core/src/gitSync.ts#syncGitHistory": "08ced83496a0",
           "packages/core/src/watchService.ts": "c1bbb5014d08",
           "packages/plugin-nlp/src/bridge-linker.ts": "3c02d4923846",
