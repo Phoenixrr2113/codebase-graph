@@ -107,3 +107,19 @@ it('K21 rejects normalized calendar overflow before storage', async () => {
   expect(await handleKnowledge({action:'store',...edge,validAt:'2026-02-30T00:00:00Z'})).toHaveProperty('error');
   expect(await (await getKnowledgeOps()).getRelationships({})).toEqual([]);
 });
+
+it('K09 K12 returns only matching mention evidence and never answers with a withdrawn assertion',async()=>{
+  const ops=await getKnowledgeOps();
+  await ops.createEntity({text:'Plan',type:'Person'});
+  for(const [i,source] of ['notes','minutes'].entries()){
+    await ops.createRelationship({...edge,headType:'Person',type:'SAID',sampleId:'page'+i,source,turnId:'t'+i,validAt:100+100*i,fact:'mention'});
+  }
+  expect(await handleKnowledge({action:'recall',text:'Plan',source:'minutes',limit:1}))
+    .toMatchObject({relationships:[{source:'minutes',turnId:'t1'}]});
+  expect(await handleKnowledge({action:'recall',speaker:'Plan',source:'minutes',at:new Date(150).toISOString()}))
+    .toMatchObject({count:0});
+  await ops.createRelationship({...edge,validAt:100,fact:'wrong'});
+  await ops.createRelationship({...edge,validAt:100,correction:true,fact:'right'});
+  expect(await handleKnowledge({action:'recall',text:'Plan',type:'Decision',includeExpired:true}))
+    .toMatchObject({relationships:[{fact:'right'}]});
+});

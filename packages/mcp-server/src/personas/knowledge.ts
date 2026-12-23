@@ -17,7 +17,7 @@ export const knowledgePersonaDefinition: ToolDefinition = {
   description: `Store and recall knowledge - decisions, entities, relationships, and conversations.
 
 Typed recall refreshes relevance. Use query for read-only Cypher. Project filters include shared knowledge and do not control access.
-Use headProject and tailProject for scoped endpoints. Changes create history, correction preserves dates. Speaker results are mentions, not agreement or ownership. Extracted and stated facts start unverified.
+Use headProject and tailProject for scoped endpoints. Explicit ends leave gaps. Undated changes take effect at recording. Corrections preserve dates and deadlines by default. Only history shows withdrawn versions. Speaker results are mentions, not agreement or ownership. Extracted and stated facts start unverified.
 
 **Actions:**
 - **store**: Store knowledge in the graph. Auto-detects what to store based on params:

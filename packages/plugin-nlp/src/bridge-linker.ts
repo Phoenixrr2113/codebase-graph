@@ -162,31 +162,17 @@ async function loadCodeSymbolsWithPath(
   limit: number,
 ): Promise<CodeSymbolWithPath[]> {
   const symbols: CodeSymbolWithPath[] = [];
-  const labelQueries: Array<{ label: string; cypher: string }> = [
-    { label: 'Function',  cypher: `MATCH (n:Function)  RETURN n.id AS id, n.name AS name, n.filePath AS filePath LIMIT ${limit}` },
-    { label: 'Class',     cypher: `MATCH (n:Class)     RETURN n.id AS id, n.name AS name, n.filePath AS filePath LIMIT ${limit}` },
-    { label: 'Interface', cypher: `MATCH (n:Interface) RETURN n.id AS id, n.name AS name, n.filePath AS filePath LIMIT ${limit}` },
-    { label: 'Component', cypher: `MATCH (n:Component) RETURN n.id AS id, n.name AS name, n.filePath AS filePath LIMIT ${limit}` },
-    { label: 'Type',      cypher: `MATCH (n:Type)      RETURN n.id AS id, n.name AS name, n.filePath AS filePath LIMIT ${limit}` },
-    { label: 'Variable',  cypher: `MATCH (n:Variable)  RETURN n.id AS id, n.name AS name, n.filePath AS filePath LIMIT ${limit}` },
-    { label: 'File',      cypher: `MATCH (n:File)      RETURN n.filePath AS name, n.filePath AS filePath LIMIT ${limit}` },
-  ];
-
-  for (const { label, cypher } of labelQueries) {
-    try {
-      const result = await client.roQuery<{ id?: string; name: string; filePath: string | null }>(cypher, { params: {} });
-      for (const row of result.data) {
-        if (row.name) {
-          symbols.push({
-            label,
-            id: row.id, name: row.name,
-            nameLower: row.name.toLowerCase(),
-            filePath: row.filePath ?? null,
-          });
-        }
+  if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('Invalid symbol batch limit');
+  for (const label of Object.keys(CODE_NODE_LABELS)) {
+    const prop = label === 'File' ? 'filePath' : 'name';
+    for (let skip=0;;skip+=limit) {
+      const result = await client.roQuery<{name:string;filePath:string|null}>(
+        `MATCH (n:${label}) RETURN n.${prop} AS name,n.filePath AS filePath,id(n) AS position
+         ORDER BY position SKIP $skip LIMIT $limit`, {params:{skip,limit}});
+      for (const {name,filePath} of result.data) {
+        if (name) symbols.push({label,name,nameLower:name.toLowerCase(),filePath});
       }
-    } catch {
-      logger.debug(`No ${label} nodes found in graph`);
+      if (result.data.length<limit) break;
     }
   }
   return symbols;

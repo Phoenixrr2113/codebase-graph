@@ -352,3 +352,71 @@ it.each(['bounded','historical','forgotten'])('K03 K04 reconciles %s alias and r
   expect(await ops.queryAtPointInTime(250)).toMatchObject([{fact:'alias'}]);
   expect(await current()).toMatchObject([{fact:mode==='historical'?'next':mode==='forgotten'?'trial':'alias'}]);
 });
+
+it('checks every identity component and the generated key in UTF-8 bytes',async()=>{
+  const long='雪'.repeat(1365);
+  expect(await ops.createEntity({text:long+'x',type:'T',id:'safe'})).toBe('safe');
+  const bad=long+'xx';
+  for(const e of [{text:bad,type:'T',id:'a'},{text:'b',type:bad,id:'b'},
+    {text:'c',type:'T',project:bad,id:'c'},{text:'d',type:'T',id:bad},{text:long,type:'T'}]){
+    await expect(ops.createEntity(e)).rejects.toThrow(/4096 UTF-8 bytes/);
+  }
+  expect(await ops.searchEntities({type:'T'})).toHaveLength(1);
+});
+
+it('keeps both proofs and their sources after merging aliases',async()=>{
+  for(const [text,source] of [['Plan','north'],['Alias','south']] as const){
+    const proof={verification:'verified' as const,evidence:source+' receipt',sampleId:source};
+    await ops.createEntity({...head,text,...proof});
+    await ops.createRelationship({...edge,...proof,headText:text,turnId:source+' turn'});
+  }
+  expect(await ops.mergeEntities('Plan',head.type,'Alias',head.type)).toMatchObject({deleted:true});
+  const [entity]=await ops.searchEntitiesBySource('south');
+  expect(entity?.proofs?.map(p=>p.evidence)).toEqual(['north receipt','south receipt']);
+  expect(await ops.getRelationships({source:'south'})).toMatchObject([{source:'south',turnId:'south turn',evidence:'south receipt'}]);
+  expect((await current())[0]?.citations?.map(c=>c.evidence)).toEqual(['north receipt','south receipt']);
+});
+
+it('targets a correction by version, preserves its deadline and never revives an older value',async()=>{
+  await ops.createRelationship(edge);
+  await ops.createRelationship({...edge,fact:'later',validAt:200,invalidAt:400,forgetAfter:new Date(350).toISOString(),forgetReason:'due'});
+  const version=(await ops.queryAtPointInTime(220))[0]!.version!;
+  const edit={...edge,fact:'right',correction:true,replaces:version,validAt:230,source:'edit'};
+  await ops.createRelationship(edit);
+  await ops.createRelationship(edit);
+  expect(await ops.queryAtPointInTime(229)).toEqual([]);
+  expect(await ops.queryAtPointInTime(230)).toMatchObject([{fact:'right',forgetAfter:350,forgetReason:'due',invalidAt:400}]);
+  expect(await ops.queryAtPointInTime(401)).toEqual([]);
+  expect(await ops.getEntityTimeline('Plan')).toHaveLength(3);
+});
+
+it('K05 K21 validates forgetting dates and leaves the previous record unchanged',async()=>{
+  await ops.createRelationship(edge);
+  await expect(ops.createRelationship({...edge,forgetAfter:'2026-02-30'})).rejects.toThrow(/date/);
+  expect(await current()).toMatchObject([{fact:'trial'}]);
+});
+
+it('preserves both writers across sixty concurrent dated imports',async()=>{
+  const other=await createClient();
+  try {
+    const results=await Promise.all([ops,createKnowledgeOperations(other)].map((client,i)=>
+      client.importEntitiesAndRelationships([],Array.from({length:60},(_,j)=>({
+        ...edge,validAt:100+j,fact:'v'+j,sampleId:'source'+i,
+      })),'batch')));
+    expect(results.map(r=>r.relationships)).toEqual([60,60]);
+    const history=await ops.getEntityTimeline('Plan');
+    expect(history).toHaveLength(60);
+    expect(history.filter(v=>v.isActive)).toHaveLength(1);
+    expect(history.every(v=>v.sampleIds?.length===2)).toBe(true);
+  }finally{await other.close();}
+});
+
+it('leaves the entire alias intact on a refused merge',async()=>{
+  await ops.createEntity({...head,text:'Alias'});
+  await ops.createRelationship({...edge,headText:'Alias'});
+  await db.query("MATCH (e:Entity {text:'Alias'}) CREATE (e)-[:OTHER]->(:File {filePath:'other.ts'})");
+  const read=()=>rows("MATCH (a:Entity)-[r]->(b) RETURN a.text AS head,type(r) AS kind,properties(r) AS props ORDER BY kind");
+  const before=await read();
+  expect(await ops.mergeEntities('Plan',head.type,'Alias',head.type)).toMatchObject({success:false,deleted:false});
+  expect(await read()).toEqual(before);
+});

@@ -1,4 +1,5 @@
-import { transition, start, type Version, type FactEvent } from './fact-timeline';
+import { randomUUID } from 'node:crypto';
+import { transition, start, type Version, type Citation, type FactEvent } from './fact-timeline';
 import { knowledgeTime } from '@codegraph/types';
 /**
  * @codegraph/graph - Knowledge Graph Operations
@@ -62,7 +63,7 @@ export interface KnowledgeRelationship extends Evidence {
   headProject?: string | undefined;
   tailProject?: string | undefined;
   correction?: boolean;
-  replaces?: number;
+  replaces?: string;
   turnId?: string | undefined;
   source?: string | undefined;
   headText: string;
@@ -105,6 +106,7 @@ export interface MemoryStats {
 }
 
 export interface EntitySearchResult extends Evidence {
+  proofs?: {id:string; evidence:string; origin:string; sampleIds:string[]}[];
   project?: string;
   score?: number;
   id: string;
@@ -121,7 +123,10 @@ export interface EntitySearchResult extends Evidence {
 export interface RelationshipResult extends Evidence {
   effectiveAt?: number;
   withdrawn?: boolean;
-  version?: number;
+  version?: string;
+  replaces?: string;
+  citations?: {source:string;turnId:string|null;time:number|null;sampleId:string;effectiveAt:number;
+    evidence:string|null;origin:string;endpoints:string;forgetAfter:number|null;forgetReason:string|null}[];
   forgetReason?: string | null;
   headId?: string;
   headProject?: string;
@@ -385,15 +390,15 @@ export function activeFact(edge = 'r', at = '$now'): string {
 const ENTITY_FIELDS = `n.id AS id, n.text AS text, n.type AS type, CASE WHEN coalesce(n.scope,-1)=-1 THEN '' ELSE n.scope END AS project,
   n.confidence AS confidence, n.relevanceScore AS relevanceScore, n.createdAt AS createdAt,
   n.lastAccessedAt AS lastAccessedAt, ${sources('n.sampleIds')} AS sampleIds,
-  coalesce(n.origin,'unknown') AS origin, coalesce(n.verification,'unknown') AS verification, n.evidence AS evidence, n.proofs AS proofs`;
+  coalesce(n.origin,'unknown') AS origin, coalesce(n.verification,'unknown') AS verification, n.evidence AS evidence, [p IN coalesce(n.proofs,[]) | {id:p[0],evidence:p[1],origin:p[2],sampleIds:p[3]}] AS proofs`;
 const FACT_FIELDS = `h.id AS headId, h.text AS headText, h.type AS headType, CASE WHEN coalesce(h.scope,-1)=-1 THEN '' ELSE h.scope END AS headProject,
   t.id AS tailId, t.text AS tailText, t.type AS tailType, CASE WHEN coalesce(t.scope,-1)=-1 THEN '' ELSE t.scope END AS tailProject,
   r.type AS relationType, r.confidence AS confidence, r.fact AS fact,
-  id(r) AS version, coalesce(r.withdrawn,false) AS withdrawn, r.forget_reason AS forgetReason,
+  r.version AS version, r.replaces AS replaces, coalesce(r.withdrawn,false) AS withdrawn, r.forget_reason AS forgetReason,
   coalesce(r.effective_at,r.valid_at,r.created_at,0) AS effectiveAt,r.valid_at AS validAt, r.invalid_at AS invalidAt, r.expired_at AS expiredAt, r.forget_after AS forgetAfter,
   r.source AS source, r.turnId AS turnId,
   [item IN coalesce(r.turns,[]) | {source:item[0], turnId:item[1], time:CASE WHEN item[2] <> '' THEN item[2] END}] AS turns, r.sampleIds AS sampleIds,
-  coalesce(r.origin,'unknown') AS origin, coalesce(r.verification,'unknown') AS verification, r.evidence AS evidence, r.citations AS citations`;
+  coalesce(r.origin,'unknown') AS origin, coalesce(r.verification,'unknown') AS verification, r.evidence AS evidence, r.citations AS rawCitations`;
 
 const PAIR = `
     MATCH (h:Entity {text:$headText,type:$headType})
@@ -404,7 +409,7 @@ const PAIR = `
     WITH heads, collect(t) AS tails WHERE size(tails)=1
     WITH heads[0] AS h, tails[0] AS t
 `;
-const VERSION = `{edge:id(r), fact:r.fact, valid_at:r.valid_at,
+const VERSION = `{edge:id(r), version:r.version, fact:r.fact, valid_at:r.valid_at,
   effective_at:coalesce(r.effective_at,r.valid_at,r.created_at,0), created_at:r.created_at,
   invalid_at:r.invalid_at, expired_at:r.expired_at, withdrawn:coalesce(r.withdrawn,false),
   forget_after:r.forget_after, forget_reason:r.forget_reason, source:r.source, turnId:r.turnId,
@@ -423,9 +428,6 @@ const KG_CYPHER = {
    * can't be used inside MERGE ON CREATE SET.
    */
   UPSERT_ENTITY: `
-    OPTIONAL MATCH (legacy:Entity {text:$text,type:$type}) WHERE legacy.scope IS NULL AND $scope=-1
-    SET legacy.scope=-1
-    WITH count(legacy) AS migrated
     MERGE (n:Entity {scope: $scope, text: $text, type: $type})
     ON CREATE SET
       n.id = $id,
@@ -533,7 +535,6 @@ const KG_CYPHER = {
 // Compact positional rows avoid repeating field names in every Cypher parameter.
 const columns = ['index','id','text','type','scope','confidence','sampleId','properties','origin','verification','evidence'];
 const BATCH_ENTITIES = 'UNWIND $batch AS row ' + KG_CYPHER.UPSERT_ENTITY
-  .slice(KG_CYPHER.UPSERT_ENTITY.indexOf('MERGE (n:Entity'))
   .replace('RETURN n.id', 'RETURN row[0] AS index, n.id')
   .replace(/\$(\w+)/g,(token,key:string)=>key==='now'?token:`row[${columns.indexOf(key)}]`);
 
@@ -578,7 +579,11 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
         { params });
       if (conflict.data.length) throw new Error('Entity id is already assigned to another key');
     }
-    const result = await this.client.query<{id:string}>(KG_CYPHER.UPSERT_ENTITY,{params});
+    const result = await this.client.query<{id:string}>(`
+      OPTIONAL MATCH (legacy:Entity {text:$text,type:$type}) WHERE legacy.scope IS NULL AND $scope=-1
+      SET legacy.scope=-1
+      WITH count(legacy) AS migrated
+      ${KG_CYPHER.UPSERT_ENTITY}`,{params});
     const id = result.data[0]?.id;
     if (!id) throw new Error('Entity id is already assigned to another key');
     if (entity.embedding) await this.client.query(KG_CYPHER.UPSERT_ENTITY_EMBEDDING,
@@ -615,6 +620,10 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
       }
     }
     if (q.at !== undefined) {
+      knowledgeTime(q.at);
+      if (q.source) conditions.push(`CASE WHEN size(coalesce(r.citations,[]))>0 THEN
+        any(c IN r.citations WHERE (c[0] STARTS WITH $source OR c[3] STARTS WITH $source) AND c[4]<=$now)
+        ELSE r.source STARTS WITH $source OR any(s IN ${sources('r.sampleIds')} WHERE s STARTS WITH $source) END`);
       match += '-[r:RELATES_TO]-(other:Entity)';
       conditions.push(activeFact());
       if (q.project !== undefined) conditions.push("coalesce(other.scope,-1) IN [-1, $project]");
@@ -639,6 +648,7 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
           collect(CASE WHEN r IS NOT NULL THEN ${VERSION} END) AS versions`,{params});
       const row = snapshot.data[0];
       if (!row) {
+        if (event.kind==='invalidate') return false;
         const matches = await this.client.roQuery<{text:string;project:string}>(
           `MATCH (e:Entity) WHERE (e.text=$headText AND e.type=$headType) OR (e.text=$tailText AND e.type=$tailType)
            RETURN e.text AS text, CASE WHEN coalesce(e.scope,-1)=-1 THEN '' ELSE e.scope END AS project`,{params});
@@ -682,13 +692,15 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
     const deadline=rel.forgetAfter==null ? rel.forgetAfter : knowledgeTime(rel.forgetAfter);
     if (rel.invalidAt!=null) knowledgeTime(rel.invalidAt);
     if (rel.factEmbedding) await this.validateVector(rel.factEmbedding,'fact_embedding');
+    if (rel.replaces!==undefined && (!rel.correction || typeof rel.replaces!=='string' || !rel.replaces.trim()))
+      throw new Error('A version can only be specified for a correction');
     const sample=rel.sampleId ?? rel.source ?? 'unknown';
     const source=rel.source ?? rel.sampleId ?? null;
     const turn=rel.turnId ?? '';
     const proof=trust(rel);
     const key=JSON.stringify([source,turn,rel.fact ?? null,valid,rel.invalidAt,deadline,rel.correction ?? false,rel.replaces]);
     const value:Version={
-      edge:-1,created_at:now,valid_at:valid,effective_at:effective,fact:rel.fact ?? null,
+      edge:-1,version:randomUUID(),created_at:now,valid_at:valid,effective_at:effective,fact:rel.fact ?? null,
       ...(rel.invalidAt!==undefined && {invalid_at:rel.invalidAt}),
       ...(deadline!==undefined && {forget_after:deadline}),
       ...(rel.forgetReason!==undefined && {forget_reason:rel.forgetReason}),
@@ -718,7 +730,7 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
     q: RelationshipFilter, mode: 'current' | 'timeline' | 'point' | 'established' | 'superseded' = 'current',
     vector?: number[], range?: { from: number; to: number },
   ): Promise<T[]> {
-    const params: QueryParams = { now: q.at ?? Date.now(), limit: q.limit ?? 50 };
+    const params: QueryParams = { now: knowledgeTime(q.at ?? Date.now()), limit: q.limit ?? 50 };
     const where: string[] = [];
     let match = '(h:Entity)-[r:RELATES_TO]->(t:Entity)';
     // With both predicates, anchor the index lookup on the selective title.
@@ -764,7 +776,7 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
       order = 'ORDER BY coalesce(r.effective_at,r.valid_at,r.created_at,0) ASC, r.created_at ASC';
     } else if (!q.includeInvalidated) {
       where.push(q.includeExpired ? 'NOT coalesce(r.withdrawn,false) AND coalesce(r.effective_at,r.valid_at,r.created_at,0) <= $now AND (r.invalid_at IS NULL OR r.invalid_at > $now)' : activeFact());
-      if (mode === 'point') order = 'ORDER BY r.valid_at DESC';
+      if (mode === 'point') order = 'ORDER BY coalesce(r.effective_at,r.valid_at,r.created_at,0) DESC';
     }
     if (vector) {
       where.push('r.fact_embedding IS NOT NULL');
@@ -774,13 +786,33 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
     }
     if (vector) { params.k = params.limit!; delete params.limit; }
     const directed = match.startsWith('(n:') ? 'WITH DISTINCT r, startNode(r) AS h, endNode(r) AS t' : '';
-    const fields = q.source ? FACT_FIELDS.replace('r.source AS source, r.turnId AS turnId',
-      `coalesce(${citation}[0][0],r.source) AS source, coalesce(${citation}[0][1],r.turnId) AS turnId`)
-      .replace('coalesce(r.turns,[])',`[c IN ${citation} WHERE c[1]<>'' | [c[0],c[1],c[2]]]`) : FACT_FIELDS;
     const query = `MATCH ${match} ${where.length ? 'WHERE '+where.join(' AND ') : ''} ${directed}
-      RETURN ${fields}${extra} ${order} LIMIT ${vector ? '$k' : '$limit'}`;
-    const rows = (await this.client.roQuery<T>(query, { params })).data;
-    for (const row of rows) row.sampleIds = [...new Set((row.sampleIds ?? []).flat(Infinity).filter(s=>typeof s==='string'))];
+      RETURN ${FACT_FIELDS}${extra} ${order} LIMIT ${vector ? '$k' : '$limit'}`;
+    const rows = (await this.client.roQuery<T & {rawCitations?:Citation[]}>(query, { params })).data;
+    for (const row of rows) {
+      row.sampleIds = [...new Set((row.sampleIds ?? []).flat(Infinity).filter(s=>typeof s==='string'))];
+      const citations = row.rawCitations;
+      delete row.rawCitations;
+      if (!citations?.length) continue;
+      const source = q.source;
+      const selected = citations.filter(c=>
+        (!source || c[0].startsWith(source) || c[3].startsWith(source)) &&
+        (mode==='timeline' || q.includeInvalidated || range || c[4]<=Number(params.now)));
+      row.citations = selected.map(([source,turn,time,sampleId,effectiveAt,proof,origin,endpoints,deadline,reason])=>({
+        source,turnId:turn || null,time:time===''?null:time,sampleId,effectiveAt,evidence:proof || null,
+        origin,endpoints,forgetAfter:deadline===''?null:deadline,forgetReason:reason || null,
+      }));
+      if (source || q.at!==undefined) {
+        row.turns = selected.filter(c=>c[1]).map(c=>({source:c[0],turnId:c[1],time:c[2]===''?null:c[2]}));
+        row.sampleIds = [...new Set(selected.map(c=>c[3]))];
+        const primary = selected.find(c=>c[5]) ?? selected[0];
+        row.source = primary?.[0];
+        row.turnId = primary?.[1] || undefined;
+        row.evidence = primary?.[5] || null;
+        row.verification = row.evidence ? 'verified' : 'unverified';
+        if (primary) row.origin = primary[6]==='extracted' ? 'extracted' : 'stated';
+      }
+    }
     return rows;
   }
 
@@ -790,7 +822,10 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
     let nodes = 0;
     let edges = 0;
     // A legacy writer may have added unscoped records since setup.
-    if (entities.length) await this.client.query('MATCH (e:Entity) WHERE e.scope IS NULL SET e.scope=-1');
+    if (entities.some(e=>!e.project)) {
+      await this.client.query('MATCH (e:Entity) WHERE e.scope IS NULL AND e.text IN $titles SET e.scope=-1',
+        {params:{titles:entities.filter(e=>!e.project && typeof e.text==='string' && Buffer.byteLength(e.text)<=4096).map(e=>e.text)}});
+    }
     const batch: QueryParams[] = [];
     const seen = new Set<string>();
     const storeOne = async (index: number): Promise<void> => {
@@ -947,6 +982,7 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
   }
 
   async queryChangesInRange(from: number, to: number, filter?: RelationshipFilter): Promise<TemporalChangeResult[]> {
+    if (knowledgeTime(from)>knowledgeTime(to)) throw new Error('Invalid date range');
     const q = { limit: 2147483647, ...filter };
     const all = (await Promise.all((['established','superseded'] as const).map(mode =>
       this.facts<TemporalChangeResult>(q, mode, undefined, { from, to })))).flat();
@@ -1042,27 +1078,6 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
     const errors: string[] = [];
     const mergeLabel = `"${duplicateText}" (${duplicateType}) -> "${canonicalText}" (${canonicalType})`;
 
-    // 0. Refuse a self-merge: canonical and duplicate name the same key.
-    //
-    // This function identifies entities by {text, type} because every other
-    // read/write path in this file does (UPSERT_ENTITY, touchEntity,
-    // getRelationships, createAboutEdge, ...) - {text, type} is this
-    // subsystem's established identity key, not a shortcut invented here.
-    // The schema is meant to back that key with a uniqueness constraint (see
-    // ensureSchemaImpl), but FalkorDB constraints apply asynchronously and
-    // silently stay unenforced if conflicting data already exists when the
-    // constraint is created, so a graph can still end up with more than one
-    // physical node sharing a key. When that happens, the only way to name
-    // either physical node is the shared key - text+type cannot tell them
-    // apart - so calling mergeEntities with that key on both sides is
-    // indistinguishable from asking to merge an entity into itself: dup and
-    // canon both bind to the same node(s), the transfer steps cross-join
-    // (inflating counts), and DETACH DELETE removes every node carrying that
-    // key, including the one meant to survive. Refusing outright, before any
-    // query runs, is correct for both shapes this can take: one physical
-    // node merged into itself (trivially nothing to do), and several
-    // physical nodes sharing a key (ambiguous - resolving them safely needs
-    // node identity, which this call does not have).
     if (canonicalText === duplicateText && canonicalType === duplicateType) {
       const message =
         'canonical and duplicate resolve to the same key: cannot merge an entity into itself ' +
@@ -1072,30 +1087,7 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
       return { transferredRelationships, transferredAboutEdges, success: false, deleted: false, errors: [message] };
     }
 
-    // 0.5 Refuse if either key is ambiguous: more than one physical node
-    // currently carries it. This is the general case of the same schema gap
-    // - two distinct keys, but one of them happens to match several nodes.
-    // It runs before any transfer step for the same reason as the self-merge
-    // guard above: letting a transfer query run against an ambiguous key is
-    // what produces the cross-join (every matching dup node paired with
-    // every matching canon node gets a CREATE), not just the eventual
-    // delete. This is intentionally separate from the duplicate/canonical
-    // *absence* check further below (0 matches, not >1) - that check's
-    // no-op-vs-failure distinction is unaffected by this one.
-    //
-    // MUST count(DISTINCT ...), not count(...): the two OPTIONAL MATCH
-    // clauses share no variable, so FalkorDB cross-joins them (every dup row
-    // paired with every canon row). A plain count(dup) or count(canon) then
-    // reports dupCardinality * canonCardinality on BOTH sides, not each
-    // side's own cardinality - e.g. dup matching exactly 1 node and canon
-    // matching 3 reports count(dup)=3 (wrong, dup only matches 1) and
-    // count(canon)=3 (correct by coincidence). Since the dupCardinality > 1
-    // check below runs first, that wrong count(dup) trips it and blames the
-    // duplicate key as ambiguous when the canonical key is the one that
-    // actually has more than one physical node. DISTINCT dedupes each side
-    // before counting, independent of the other side's cardinality, so it
-    // reports the true cardinality of each and the message names the
-    // correct side.
+    // Count distinct nodes on each side to avoid multiplying ambiguous keys.
     const cardinality = await this.client.query<{ dupCount: number; canonCount: number; dupRev:number; canonRev:number }>(`
       OPTIONAL MATCH (dup:Entity { text: $dupText, type: $dupType }) WHERE coalesce(dup.scope,-1)=$project
       OPTIONAL MATCH (canon:Entity { text: $canonText, type: $canonType }) WHERE coalesce(canon.scope,-1)=$project
@@ -1180,7 +1172,8 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
       const seen = new Set<number>();
       for (const versions of pairs.values()) {
         for (const {edge,...props} of versions) {
-          if (moved.has(edge) || seen.has(edge)) copies.push({edge,props});
+          if (seen.has(edge)) copies.push({edge,props:{...props,version:randomUUID()}});
+          else if (moved.has(edge)) copies.push({edge,props});
           else updates.push({edge,props});
           seen.add(edge);
         }

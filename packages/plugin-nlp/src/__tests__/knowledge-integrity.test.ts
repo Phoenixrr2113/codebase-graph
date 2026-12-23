@@ -110,3 +110,9 @@ it('leaves shared aliases alone during scoped resolution', async () => {
   expect(result.merges.map(m=>m.project)).toEqual(['east']);
   expect(await ops.searchEntitiesBySource('label')).toHaveLength(5);
 });
+
+it('rejects a nonexistent calendar day in structured and timestamped turns',async()=>{
+  const time='2026-02-30T00:00:00Z';
+  await expect(ingestConversation('',ops,{source,turns:[{id:'bad',text,time}],extractor})).rejects.toThrow(/date|time/);
+  expect(()=>chunkConversation('['+time+'] Lee: Plan uses Quartz.',{format:'timestamped'})).toThrow(/date/);
+});

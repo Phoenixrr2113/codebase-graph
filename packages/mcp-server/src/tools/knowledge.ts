@@ -34,6 +34,7 @@ export const writeFields = {
   invalidAt: { type: 'string', description: 'Exclusive ISO end of the assertion.' },
   forgetAfter: { type: 'string', description: 'ISO forgetting deadline.' },
   forgetReason: { type: 'string', description: 'Why the fact should be forgotten.' },
+  replaces: { type:'string', description:'Version from the timeline to correct. With a version, validAt supplies a replacement start.' },
   correction: { type: 'boolean', description: 'Withdraw and replace the assertion covering validAt, preserving its interval.' },
   verification: { type: 'string', enum: ['verified','unverified'], description: 'Defaults to unverified. Verification requires evidence, independent of confidence.' },
   evidence: { type: 'string', description: 'Reference to evidence checked by the caller.' },
@@ -443,6 +444,7 @@ export async function handleStoreRelationship(args: Record<string, unknown>) {
     if (args.forgetReason != null) opts.forgetReason = optionalText(args.forgetReason)!;
     if (args.correction != null && typeof args.correction !== 'boolean') throw new Error('Invalid correction flag');
     opts.correction = args.correction === true;
+    if (args.replaces != null) opts.replaces = optionalText(args.replaces)!;
     if (args.confidence != null) opts.confidence = args.confidence as number;
     if (args.fact != null) opts.fact = args.fact as string;
     return await knowledgeService.storeRelationship(
@@ -508,7 +510,7 @@ export async function handleQueryKnowledge(args: Record<string, unknown>) {
       ...(semantic ? { semantic: true } : {}), ...(filter.at !== undefined ? { at: args.at, temporalFiltered: true } : {}),
       entities: results.map(e => ({
         id: e.id, project: e.project, text: e.text, type: e.type, sampleIds: e.sampleIds,
-        origin: e.origin, verification: e.verification, evidence: e.evidence,
+        origin: e.origin, verification: e.verification, evidence: e.evidence, proofs: e.proofs,
         confidence: e.confidence, relevance: e.relevanceScore, ...(semantic ? { source: 'semantic' } : {}),
         createdAt: e.createdAt == null ? null : new Date(e.createdAt).toISOString(),
         lastAccessed: e.lastAccessedAt == null ? null : new Date(e.lastAccessedAt).toISOString(),
