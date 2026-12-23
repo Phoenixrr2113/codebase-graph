@@ -201,6 +201,8 @@ The first local run downloads approximately 132 MiB. The measured first-run down
 
 The public tools are \`analyze\`, \`codebase\`, \`knowledge\`, \`query\`, and \`search\`.
 
+${readFileSync(resolve(packageDirectory, 'README.md'), 'utf8').replace(/^# .*\n+/, '').trim()}
+
 ## Project links
 
 - [Source and quickstart](https://github.com/Phoenixrr2113/codebase-graph#choose-how-to-start)

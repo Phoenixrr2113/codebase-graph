@@ -19,3 +19,7 @@ Changes go through review and the checks in [CI](.github/workflows/ci.yml). Keep
 The npm bundle includes Cheerio. Keep the [domutils compatibility patch](patches/domutils@4.1.2.patch) while cheerio-select and css-select rely on its `isTag` export. Check HTML extraction from the packed bundle when changing this dependency.
 
 CI runs on pushes and pull requests as configured in the workflows. This repository has no unattended business jobs. A product change does not authorize publication of a package, a change to user data or an external service commitment. The maintainer decides releases and changes to compatibility guarantees.
+
+## Knowledge integrity
+
+Keep shared knowledge available across projects. Project filters narrow reads and provide no access control. Preserve IDs, assertion history, turn evidence and verification separately from confidence. Refuse ambiguous writes and report per-row failures. Rebuild code links by stable identity and report unresolved targets. Attribute Git introductions only from declaration evidence. Test on disposable storage, including old keys, concurrent facts and interrupted rebuilds.

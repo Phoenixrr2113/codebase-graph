@@ -24,3 +24,7 @@ With no provider or cloud key configured, embeddings use the local `nomic-ai/nom
 - configuration, source-reading, and watch services
 
 Build and tests are driven from the monorepo root through Turbo and the package scripts in `package.json`.
+
+## Knowledge and indexing
+
+Project filters include shared knowledge and confer no permissions. Path filters apply to code, including ABOUT expansion. Full reindex stages bridges in the graph and recovers by stable ID or path after interruption. Check reindex errors for unresolved targets. Removing a project removes its links. Git introductions require declaration evidence. The watcher follows known files. Reindex incrementally for new files and commits.

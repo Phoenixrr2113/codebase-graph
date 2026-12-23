@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "about": "Red Pushpin public product and package compatibility",
+  "about": "Red Pushpin product, package compatibility and knowledge integrity",
   "groups": [
     "Project"
   ],
@@ -60,7 +60,8 @@
         "packages/graph/src/drivers/falkordblite.ts",
         "packages/graph/src/drivers/embedded-owner-lease.ts",
         "packages/graph/src/drivers/falkordb-shared.ts",
-        "packages/graph/src/__tests__/falkordblite.test.ts"
+        "packages/graph/src/__tests__/falkordblite.test.ts",
+        "packages/npm-package/README.md"
       ],
       "relations": [
         {
@@ -129,7 +130,7 @@
           "patches/domutils@4.1.2.patch": "674680f3a727",
           "apps/web/package.json": "7de597312caf",
           "packages/core/package.json": "aa9198130084",
-          "packages/core/src/gitSync.ts": "daf65155d853",
+          "packages/core/src/gitSync.ts": "aca0b00510e1",
           "packages/plugin-nlp/src/extractor.ts": "27d2c09d54dc",
           "packages/codegraph-tools/package.json": "88cbf5df1a5d",
           "packages/cli/package.json": "cfc2f23a1616",
@@ -180,6 +181,155 @@
         },
         "meaning": "9bc337aaa539",
         "structure": "82b6a043a973"
+      }
+    },
+    {
+      "id": "knowledge",
+      "term": "Knowledge identity and assertions",
+      "group": "Project",
+      "meaning": "Entities use project, text and type. Shared identity is the default. Setup verifies the new key before dropping the old one. Each endpoint resolves uniquely. Writes track sources and validity intervals, retain turn evidence and reject bad rows. Verification needs evidence independently of extraction confidence.",
+      "setBy": [
+        "contract.md",
+        "packages/graph/src/drivers/falkordb-shared.ts#ensureSchemaImpl",
+        "packages/graph/src/knowledge-operations.ts",
+        "packages/graph/src/__tests__/knowledge-integrity.test.ts",
+        "packages/graph/src/__tests__/knowledge-migration.test.ts",
+        "packages/plugin-nlp/src/extract-and-store.ts",
+        "packages/plugin-nlp/src/entity-resolution.ts",
+        "packages/plugin-nlp/src/conflict-resolution.ts",
+        "packages/plugin-nlp/src/__tests__/knowledge-integrity.test.ts",
+        "packages/core/src/documentIngestion.ts",
+        "packages/core/src/knowledgeService.ts"
+      ],
+      "relations": [
+        {
+          "type": "depends-on",
+          "to": "product"
+        }
+      ],
+      "reviewed": null,
+      "verified": {
+        "on": "2026-12-23",
+        "by": "script",
+        "sources": {
+          "contract.md": "ab7e8db3d26e",
+          "packages/graph/src/drivers/falkordb-shared.ts#ensureSchemaImpl": "59be667aba13",
+          "packages/graph/src/knowledge-operations.ts": "7ffac912ac54",
+          "packages/graph/src/__tests__/knowledge-integrity.test.ts": "41a937521f76",
+          "packages/graph/src/__tests__/knowledge-migration.test.ts": "d015fa44ec86",
+          "packages/plugin-nlp/src/extract-and-store.ts": "e3dd0f79f86e",
+          "packages/plugin-nlp/src/entity-resolution.ts": "e4d287a71d71",
+          "packages/plugin-nlp/src/conflict-resolution.ts": "3be785d9ec62",
+          "packages/plugin-nlp/src/__tests__/knowledge-integrity.test.ts": "a99191ce2e7e",
+          "packages/core/src/documentIngestion.ts": "aec822d96119",
+          "packages/core/src/knowledgeService.ts": "faefb4bc9767"
+        },
+        "meaning": "e4890e29595c",
+        "structure": "6e0267442f96"
+      }
+    },
+    {
+      "id": "knowledge-reads",
+      "term": "Knowledge recall and search",
+      "group": "Project",
+      "meaning": "Read across the graph or filter to a project plus shared knowledge. Filters grant no permissions. Combine filters before limiting. Preserve direction, stable IDs and project labels. Typed recall refreshes relevance. Query reads without refreshing. Speaker results are mentions. Apply the same clock to recall, vectors and enrichment.",
+      "setBy": [
+        "CLAUDE.md",
+        "packages/mcp-server/src/personas/knowledge.ts",
+        "packages/mcp-server/src/personas/search.ts",
+        "packages/mcp-server/src/tools/knowledge.ts",
+        "packages/mcp-server/src/tools/searchCode.ts",
+        "packages/mcp-server/src/__tests__/knowledge-integrity.test.ts",
+        "packages/core/src/unifiedSearch.ts",
+        "packages/core/src/enrichedSearchV2.ts",
+        "packages/core/src/cotSearch.ts",
+        "packages/core/src/__tests__/knowledge-integrity-search.test.ts",
+        "packages/core/src/services/graph-data-service.ts",
+        "packages/core/src/services/helpers.ts",
+        "packages/core/src/services/search-service.ts",
+        "packages/graph/src/queries.ts",
+        "packages/api/src/routes/natural.ts",
+        "packages/api/src/routes/profile.ts",
+        "packages/api/src/routes/search.ts",
+        "packages/dashboard/src/lib/graph-window.ts",
+        "packages/dashboard/src/components/dashboard/query-panel.tsx",
+        "packages/dashboard/src/components/dashboard/search-panel.tsx"
+      ],
+      "relations": [
+        {
+          "type": "depends-on",
+          "to": "knowledge"
+        }
+      ],
+      "reviewed": null,
+      "verified": {
+        "on": "2026-12-23",
+        "by": "script",
+        "sources": {
+          "CLAUDE.md": "04325dd49157",
+          "packages/mcp-server/src/personas/knowledge.ts": "2946daed0bb3",
+          "packages/mcp-server/src/personas/search.ts": "212f20864ef3",
+          "packages/mcp-server/src/tools/knowledge.ts": "c29c88caa2d0",
+          "packages/mcp-server/src/tools/searchCode.ts": "e47d04517cc9",
+          "packages/mcp-server/src/__tests__/knowledge-integrity.test.ts": "8a6dc6aee04d",
+          "packages/core/src/unifiedSearch.ts": "7644d40dc633",
+          "packages/core/src/enrichedSearchV2.ts": "034d0130c629",
+          "packages/core/src/cotSearch.ts": "4a78dc4dc43b",
+          "packages/core/src/__tests__/knowledge-integrity-search.test.ts": "b2657546a262",
+          "packages/core/src/services/graph-data-service.ts": "554ea06ac752",
+          "packages/core/src/services/helpers.ts": "acde8d10914e",
+          "packages/core/src/services/search-service.ts": "4cc891100872",
+          "packages/graph/src/queries.ts": "f188a779ff37",
+          "packages/api/src/routes/natural.ts": "ce104934c633",
+          "packages/api/src/routes/profile.ts": "8943c67fd424",
+          "packages/api/src/routes/search.ts": "8257d1eeb9b9",
+          "packages/dashboard/src/lib/graph-window.ts": "b9e5f1b79fa3",
+          "packages/dashboard/src/components/dashboard/query-panel.tsx": "d81bf1d20adf",
+          "packages/dashboard/src/components/dashboard/search-panel.tsx": "02ef996c9b82"
+        },
+        "meaning": "48e349eba9ed",
+        "structure": "5fe730d36854"
+      }
+    },
+    {
+      "id": "knowledge-links",
+      "term": "Code links and Git history",
+      "group": "Project",
+      "meaning": "ABOUT links use a stable symbol ID, file path or unambiguous name. PendingAbout holds targets during full reindex and recovery. Report unresolved links and drop them on project removal. Credit introductions only on evidence of a new declaration. The watcher follows known files. Incremental reindex picks up new files and commits.",
+      "setBy": [
+        "packages/graph/src/operations.ts",
+        "packages/core/src/indexer.ts#indexProject",
+        "packages/core/src/gitSync.ts#syncGitHistory",
+        "packages/core/src/watchService.ts",
+        "packages/plugin-nlp/src/bridge-linker.ts",
+        "packages/cli/src/commands/link.ts",
+        "packages/mcp-server/src/personas/codebase.ts",
+        "packages/mcp-server/src/tools/reindex.ts",
+        "packages/core/src/__tests__/knowledge-integrity.test.ts"
+      ],
+      "relations": [
+        {
+          "type": "depends-on",
+          "to": "knowledge"
+        }
+      ],
+      "reviewed": null,
+      "verified": {
+        "on": "2026-12-23",
+        "by": "script",
+        "sources": {
+          "packages/graph/src/operations.ts": "89265ab35840",
+          "packages/core/src/indexer.ts#indexProject": "939921fd6079",
+          "packages/core/src/gitSync.ts#syncGitHistory": "aca0b00510e1",
+          "packages/core/src/watchService.ts": "c1bbb5014d08",
+          "packages/plugin-nlp/src/bridge-linker.ts": "6a985bd33ceb",
+          "packages/cli/src/commands/link.ts": "31013d9d3c40",
+          "packages/mcp-server/src/personas/codebase.ts": "8f5bf426b9c0",
+          "packages/mcp-server/src/tools/reindex.ts": "a7324ed15359",
+          "packages/core/src/__tests__/knowledge-integrity.test.ts": "38f7f9d772f4"
+        },
+        "meaning": "c4578ee55895",
+        "structure": "2719fcb128e9"
       }
     }
   ],

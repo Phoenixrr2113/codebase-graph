@@ -44,6 +44,8 @@ search({ action: "context", symbol: "enrichedSearchV2" })
 
 ### 2. `knowledge`: Knowledge graph (8 actions)
 
+Use `project` for scoped entities, `headProject` and `tailProject` for scoped endpoints. Omit each for shared identity. Project filters include shared knowledge and provide no access control. Typed recall refreshes relevance. Use `query` for read-only Cypher. Treat SAID as a mention and check evidence separately from confidence. The watcher follows known files. Run incremental reindex for new files or commits. See [knowledge changes](README.md#changes-since-010).
+
 | Action | Use When | Required Params |
 |--------|----------|-----------------|
 | `store` | Store entities, relationships, or extract facts from text | `text` |

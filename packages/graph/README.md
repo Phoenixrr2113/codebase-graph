@@ -33,3 +33,9 @@ Schema setup persists the embedding provider, model, and dimension. A later requ
 ## Configuration inputs
 
 The graph name defaults to `codegraph`. `CODEGRAPH_DB_PATH` selects embedded storage. `FALKORDB_URL`, `FALKORDB_HOST`, and `FALKORDB_PORT` configure an external service. A project `.codegraph/config.json` may also provide driver settings, and relative database paths in that file resolve from the config directory.
+
+## Knowledge and indexing
+
+`ensureIndexes` backfills the shared scope, verifies both unique keys and only then retires the old pair key. FalkorDB 4.16 can crash on empty strings in composite keys. Shared entities therefore store numeric `-1` and return an empty project. Project names are strings.
+
+Use `project` on entities and `headProject` or `tailProject` on endpoints. Omitted endpoints resolve only to shared entities. ABOUT requires a stable ID, file path or unique name. Imports return row outcomes, retain valid vectors and normalize old sources on write. Changes and backfills retain intervals, corrections retire a mistaken version and keep its dates. Reads include the start and exclude invalidation, forgetting and expiry.
