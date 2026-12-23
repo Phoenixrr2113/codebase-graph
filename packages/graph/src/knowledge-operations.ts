@@ -77,6 +77,7 @@ export interface KnowledgeRelationship extends Evidence {
   type: string;
   confidence?: number;
   fact?: string;
+  reason?: string;
   factEmbedding?: number[] | null;
   sampleId?: string;
   validAt?: number | null;
@@ -125,6 +126,7 @@ export interface EntitySearchResult extends Evidence {
 }
 
 export interface RelationshipResult extends Evidence {
+  reason?: string | null;
   recordedAt?: number;
   endpoints?: string;
   effectiveAt?: number;
@@ -241,6 +243,7 @@ export interface AboutEdgeResult {
   entityId?: string;
   project?: string;
   targetId?: string;
+  path?: string;
   /** Entity text */
   entityText: string;
   /** Entity type */
@@ -372,7 +375,7 @@ const ENTITY_FIELDS = `n.id AS id, n.text AS text, n.type AS type, CASE WHEN coa
   coalesce(n.origin,'unknown') AS origin, coalesce(n.verification,'unknown') AS verification, n.evidence AS evidence, [p IN coalesce(n.proofs,[]) | {id:p[0],evidence:p[1],origin:p[2],sampleIds:p[3]}] AS proofs`;
 const FACT_FIELDS = `h.id AS headId, h.text AS headText, h.type AS headType, CASE WHEN coalesce(h.scope,-1)=-1 THEN '' ELSE h.scope END AS headProject,
   t.id AS tailId, t.text AS tailText, t.type AS tailType, CASE WHEN coalesce(t.scope,-1)=-1 THEN '' ELSE t.scope END AS tailProject,
-  r.type AS relationType, r.confidence AS confidence, r.fact AS fact,
+  r.type AS relationType, r.confidence AS confidence, r.fact AS fact, r.reason AS reason,
   coalesce(r.version,'legacy:'+toString(id(r))) AS version, coalesce(r.created_at,0) AS recordedAt,
   coalesce(r.endpoints,toJSON([h.id,t.id])) AS endpoints, r.replaces AS replaces, coalesce(r.withdrawn,false) AS withdrawn, r.forget_reason AS forgetReason,
   coalesce(r.effective_at,r.valid_at,r.created_at,0) AS effectiveAt,r.valid_at AS validAt, r.invalid_at AS invalidAt, r.expired_at AS expiredAt, r.forget_after AS forgetAfter,
@@ -490,7 +493,7 @@ const KG_CYPHER = {
     MATCH (e:Entity)-[r:ABOUT]->(t)
     WHERE e.text = $entityText AND e.type = $entityType AND NOT t:PendingAbout
       AND ($project IS NULL OR coalesce(e.scope,-1) IN [-1, $project])
-    RETURN e.text AS entityText, e.type AS entityType, e.id AS entityId, CASE WHEN coalesce(e.scope,-1)=-1 THEN '' ELSE e.scope END AS project, t.id AS targetId,
+    RETURN e.text AS entityText, e.type AS entityType, e.id AS entityId, CASE WHEN coalesce(e.scope,-1)=-1 THEN '' ELSE e.scope END AS project, t.id AS targetId, t.filePath AS path,
            labels(t)[0] AS targetLabel,
            CASE
              WHEN t:File THEN t.filePath
@@ -626,6 +629,8 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
     for (const [name,value] of Object.entries({source,turnId,requestId,replaces,fact:rel.fact,sampleId:rel.sampleId,
       evidence:rel.evidence,forgetReason:rel.forgetReason})) if (value!=null) validateStrings({[name]:value});
     if (replaces && !rel.correction) throw new Error('A version can only be specified for a correction');
+    let rationale=rel.reason ?? rel.properties?.reason;
+    if (rationale!=null) validateStrings({reason:rationale});
     const proof=trust(rel);
     if (typeof rel.correction!=='undefined' && typeof rel.correction!=='boolean') throw new Error('Invalid correction flag');
     if (rel.factEmbedding!=null) await this.validateVector(rel.factEmbedding,'fact_embedding');
@@ -640,7 +645,7 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
     const identity=requestId ? ['request',requestId] : source && turnId ? ['turn',source,turnId] : null;
     const retryKey=identity && createHash('sha256').update(JSON.stringify([type,identity])).digest('hex');
     const correction=rel.correction ? createHash('sha256').update(JSON.stringify([rel.fact,source,turnId,
-      rel.sampleId,valid,invalid,deadline,reason,proof,rel.confidence,rel.properties,rel.factEmbedding])).digest('hex') : null;
+      rel.sampleId,valid,invalid,deadline,reason,proof,rel.confidence,rel.properties,rel.factEmbedding,...(rel.reason ? [rel.reason] : [])])).digest('hex') : null;
     let target=replaces;
     let guard='';
     if (rel.correction) {
@@ -652,6 +657,7 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
       if (candidates.length!==1) throw new Error('Name the version to correct with replaces from the timeline');
       const old=candidates[0]!;
       target=old.version;
+      rationale ??= old.reason;
       if (valid==null) { valid=old.validAt; effective=old.effectiveAt; }
       if (rel.invalidAt===undefined) invalid=old.expiredAt==null ? old.invalidAt : Math.min(old.invalidAt ?? Infinity,old.expiredAt);
       if (rel.forgetAfter===undefined) deadline=old.forgetAfter ?? null;
@@ -673,7 +679,7 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
     if (Math.min(invalid ?? Infinity,deadline ?? Infinity)<=effective) throw new Error('Invalid validity interval');
     const version=now.toString(36)+'-'+String(++sequence).padStart(12,'0')+'-'+randomUUID();
     const value={version,created_at:now,valid_at:valid,effective_at:effective,invalid_at:invalid,forget_after:deadline,
-      forget_reason:reason,type,confidence:rel.confidence ?? 1,fact:rel.fact ?? null,source,turnId:turnId ?? null,
+      forget_reason:reason,reason:rationale ?? null,type,confidence:rel.confidence ?? 1,fact:rel.fact ?? null,source,turnId:turnId ?? null,
       sampleIds:[rel.sampleId ?? source ?? 'unknown'],endpoints,...proof,properties:JSON.stringify(rel.properties ?? {}),
       replaces:target ?? null,request:correction,retry:retryKey};
     const retry=retryKey && !target ? `OPTIONAL MATCH ()-[seen:RELATES_TO {retry:$key}]->()

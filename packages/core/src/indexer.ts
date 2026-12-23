@@ -526,10 +526,52 @@ async function stageLinks(client: GraphClient, id: string, path?: string): Promi
     SET project.restoringLinks=true,saved=properties(a) DELETE a`, {params:{id,path:path ?? null}});
 }
 
+interface CodeReference { project: string; path: string; symbol?: string }
+
+/** Keep the request on the entity until both the project and target are unique. */
+async function resolveRequests(client: GraphClient, id: string | null, request: string | null): Promise<boolean> {
+  const result = await client.query(`
+    MATCH (e:Entity)-[:ABOUT]->(p:PendingAbout {targetLabel:'Requested'})
+    WHERE $request IS NULL OR p.request=$request
+    MATCH (project:Project) WHERE project.name=p.project OR project.rootPath=p.project
+    WITH e,p,collect(project) AS projects WHERE size(projects)=1
+    WITH e,p,projects[0] AS project WHERE $id IS NULL OR project.id=$id
+    SET p.projectId=project.id
+    WITH e,p,project
+    MATCH (project)-[:HAS_FILE]->(file:File)
+    WHERE file.filePath=p.path OR file.filePath=project.rootPath+'/'+p.path
+    OPTIONAL MATCH (file)-[:CONTAINS]->(symbol) WHERE symbol.name=p.symbol
+    WITH e,p,collect(DISTINCT CASE WHEN p.symbol='' THEN file ELSE symbol END) AS targets
+    WHERE size(targets)=1
+    WITH e,p,targets[0] AS target
+    MERGE (e)-[a:ABOUT]->(target)
+    ON CREATE SET a.confidence=1,a.method='manual',a.created_at=$now
+    DETACH DELETE p RETURN true AS linked`,
+    {params:{id,request,now:new Date().toISOString()}});
+  return result.data.length > 0;
+}
+
+export async function linkDecision(text: string, type: string, scope: string | undefined, code: CodeReference):
+  Promise<CodeReference & {status: string; reason?: string}> {
+  const client = await getGraphClient();
+  const request = JSON.stringify([text,type,scope,code.project,code.path,code.symbol]);
+  const saved = await client.query(`
+    MATCH (e:Entity {text:$text,type:$type}) WHERE coalesce(e.scope,-1)=$scope
+    WITH collect(e) AS entities WHERE size(entities)=1
+    WITH entities[0] AS e
+    MERGE (e)-[:ABOUT]->(p:PendingAbout {request:$request})
+    SET p.targetLabel='Requested',p.path=$path,p.project=$project,p.symbol=$symbol
+    RETURN true AS saved`, {params:{text,type,scope:scope || -1,request,...code,symbol:code.symbol ?? ''}});
+  if (!saved.data.length) throw new Error('Decision missing or ambiguous');
+  return await resolveRequests(client,null,request) ? {...code,status:'linked'}
+    : {...code,status:'pending',reason:'Missing or ambiguous project, file or symbol'};
+}
+
 async function restoreLinks(client: GraphClient, id: string, path?: string): Promise<string[]> {
   const params={id,path:path ?? null};
   const pending=`MATCH (e:Entity)-[saved:ABOUT]->(p:PendingAbout {projectId:$id})
     WHERE ($path IS NULL OR p.path=$path)`;
+  await resolveRequests(client,id,null);
   const labels=await client.roQuery<{label:string}>(`${pending} RETURN DISTINCT p.targetLabel AS label`,{params});
   for (const {label} of labels.data) {
     if (label!=='File' && ![...SOURCE_SYMBOL_LABELS].some(kind=>kind===label)) continue;
@@ -1009,7 +1051,7 @@ async function runProjectIndex(rootPath: string, options: IndexProjectOptions): 
     }
 
     // A crash after the last hash was saved can leave only the restore outstanding.
-    if (refreshLinks || (existingProject && (await graphClient.roQuery(
+    if (!existingProject || refreshLinks || (existingProject && (await graphClient.roQuery(
       'MATCH (p:Project {id:$id}) WHERE p.restoringLinks=true RETURN p.id', { params: { id: project.id } },
     )).data.length)) errorMessages.push(...await restoreLinks(graphClient, project.id));
 

@@ -12,7 +12,7 @@
  * - get_knowledge_stats: Memory statistics (counts, relevance, age)
  */
 
-import { knowledgeTime, knowledgeService, getKnowledgeOps } from '@codegraph/core';
+import { linkDecision, knowledgeTime, knowledgeService, getKnowledgeOps } from '@codegraph/core';
 import { generateEmbedding, isEmbeddingAvailable } from '@codegraph/plugin-nlp';
 import { createLogger, toErrorMessage } from '@codegraph/logger';
 import type { ToolDefinition } from './router';
@@ -27,6 +27,9 @@ export const scopeFields = {
   project: { type: 'string', description: 'Knowledge project. Reads include shared entities. This filter does not control access.' },
 };
 export const writeFields = {
+  reason: {type:'string',description:'Why this fact was chosen.'},
+  code: {type:'object',description:'Link the entity or relationship head to indexed code. Missing or ambiguous targets stay pending.',
+    properties:{path:{type:'string'},symbol:{type:'string'},project:{type:'string'}},required:['path']},
   id: { type: 'string', description: 'Stable entity ID. Reuse only for the same project, text and type.' },
   requestId: { type:'string', description:'Retry identity for a relationship write.' },
   turnId: { type:'string', description:'Turn within the supplied source.' },
@@ -55,7 +58,7 @@ export const storeEntityToolDefinition: ToolDefinition = {
   inputSchema: {
     type: 'object',
     properties: {
-      ...scopeFields, id: writeFields.id, verification: writeFields.verification, evidence: writeFields.evidence, source: { type: 'string' },
+      ...scopeFields, code: writeFields.code, id: writeFields.id, verification: writeFields.verification, evidence: writeFields.evidence, source: { type: 'string' },
       text: {
         type: 'string',
         description: 'Entity text/name (e.g., "Randy", "Project Alpha", "Use Kuzu for storage")',
@@ -433,6 +436,27 @@ function relationshipFilters(args: Record<string, unknown>, search=false): NonNu
   };
 }
 
+function codeReference(args: Record<string,unknown>): Parameters<typeof linkDecision>[3] | undefined {
+  if (args.code === undefined) return;
+  if (!args.code || typeof args.code !== 'object') throw new Error('Expected code path and project');
+  const input = args.code as Record<string,unknown>;
+  const project = optionalText(input.project ?? args.project ?? args.headProject);
+  const path = optionalText(input.path);
+  const symbol = optionalText(input.symbol);
+  if (!project || !path || path.split('/').includes('..')) throw new Error('Expected code path and project');
+  return {project,path,...(symbol && {symbol})};
+}
+
+async function withCode<T extends object>(stored:T, code:ReturnType<typeof codeReference>,
+  text:string,type:string,scope?:string):Promise<T & {code?:unknown}> {
+  if (!code) return stored;
+  try {
+    return {...stored,code:await linkDecision(text,type,scope,code)};
+  } catch (error) {
+    return {...stored,code:{...code,status:'error',reason:toErrorMessage(error)}};
+  }
+}
+
 export async function handleStoreEntity(args: Record<string, unknown>) {
   try {
     const opts: NonNullable<Parameters<typeof knowledgeService.storeEntity>[2]> = {
@@ -441,8 +465,9 @@ export async function handleStoreEntity(args: Record<string, unknown>) {
     if (args.id != null) opts.id = optionalText(args.id)!;
     if (args.confidence != null) opts.confidence = args.confidence as number;
     if (args.properties != null) opts.properties = args.properties as Record<string, unknown>;
+    const code=codeReference(args);
     const result = await knowledgeService.storeEntity(args.text as string, args.type as string, opts);
-    return { stored: true, ...result };
+    return withCode({ stored: true, ...result },code,result.text,result.type,opts.project);
   } catch (error) {
     logger.error('store_entity failed', error);
     return { error: toErrorMessage(error) };
@@ -471,11 +496,14 @@ export async function handleStoreRelationship(args: Record<string, unknown>) {
     if (args.replaces != null) opts.replaces = optionalText(args.replaces)!;
     if (args.confidence != null) opts.confidence = args.confidence as number;
     if (args.fact != null) opts.fact = args.fact as string;
-    return await knowledgeService.storeRelationship(
+    if (args.reason != null) opts.reason=optionalText(args.reason)!;
+    const code=codeReference(args);
+    const result=await knowledgeService.storeRelationship(
       args.headText as string, args.headType as string,
       args.tailText as string, args.tailType as string,
       args.type as string, opts,
     );
+    return withCode(result,code,args.headText as string,args.headType as string,opts.headProject);
   } catch (error) {
     logger.error('store_relationship failed', error);
     return { error: toErrorMessage(error) };

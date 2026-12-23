@@ -178,3 +178,25 @@ it('refuses every unsupported maintenance argument before decay or deletion',asy
   }
   expect((await db.roQuery('MATCH (n:Entity) RETURN n.relevanceScore AS score')).data).toEqual([{score:0.3},{score:0.3}]);
 });
+
+it('stores code references, waits for unique matches and resolves them on refresh',async()=>{
+  const {writeFile,mkdir}=await import('node:fs/promises');
+  const {indexProject}=await import('@codegraph/core');
+  const root=process.cwd()+'/example';
+  await mkdir(root);
+  const db=await getGraphClient();
+  const code={project:'example',path:'a.ts',symbol:'limit'};
+  const write={action:'store',...edge,reason:'Capacity',fact:'Cap 10',code};
+  expect(await handleKnowledge(write)).toMatchObject({stored:true,code:{status:'pending'}});
+  const refresh=()=>indexProject(root,{client:db,force:true,gitSync:false,embeddings:false});
+  await writeFile(root+'/a.ts','class A {limit(){}}\nclass B {limit(){}}');
+  await refresh();
+  expect(await handleKnowledge({...write,requestId:'retry'})).toMatchObject({code:{status:'pending',reason:expect.stringMatching(/ambiguous/i)}});
+  await writeFile(root+'/a.ts','export function limit(){}');
+  expect((await refresh()).success).toBe(true);
+  expect(await handleKnowledge({action:'recall',text:'Plan',type:'Decision'})).toMatchObject({
+    relationships:[{reason:'Capacity'}],bridges:[{targetValue:'limit',path:root+'/a.ts'}],
+  });
+  expect(await handleKnowledge({action:'store',text:'Plan',type:'Decision',code:{project:'example',path:'a.ts'}}))
+    .toMatchObject({code:{status:'linked'}});
+});
