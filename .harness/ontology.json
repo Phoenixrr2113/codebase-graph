@@ -29,7 +29,7 @@
         "on": "2026-12-23",
         "by": "script",
         "sources": {
-          "contract.md": "f11aa1a605ff",
+          "contract.md": "2fff9367e1f6",
           "README.md": "3825b2d01264",
           "apps/web/app/layout.tsx": "048eeaaccfef",
           "apps/web/components/landing/hero-section.tsx": "bc688a3cf822",
@@ -147,7 +147,7 @@
       "id": "checks",
       "term": "Release checks",
       "group": "Project",
-      "meaning": "CI checks production dependencies and the npm consumer tree independently, then tests the packed installation on supported runners. Smoke failures show the redacted reply.",
+      "meaning": "CI checks production dependencies and the npm consumer tree independently, then tests the packed installation on supported runners. Smoke failures show the redacted reply. The publish job waits up to about 15 minutes for npm, checks the exact version and artifact integrity before skipping publication, and preserves existing GitHub releases.",
       "setBy": [
         ".github/workflows/ci.yml",
         "scripts/release/audit-consumer-tree.mjs",
@@ -155,6 +155,9 @@
         "scripts/release/smoke-package.mjs",
         "packages/npm-package/__tests__/package-metadata.test.ts",
         ".github/workflows/release.yml",
+        "contract.md",
+        "docs/DISTRIBUTION-SETUP.md",
+        "scripts/release/__tests__/publish-workflow.test.ts",
         "scripts/release/installed-package-smoke.mjs",
         "scripts/release/__tests__/smoke-package.test.ts",
         "scripts/release/validate-package.mjs"
@@ -175,13 +178,16 @@
           "scripts/release/__tests__/audit-consumer-tree.test.ts": "2446e1a180a9",
           "scripts/release/smoke-package.mjs": "2750f47d2bc8",
           "packages/npm-package/__tests__/package-metadata.test.ts": "b19e3c0e1a0b",
-          ".github/workflows/release.yml": "587ddec87550",
+          ".github/workflows/release.yml": "85c96aefddfd",
+          "contract.md": "2fff9367e1f6",
+          "docs/DISTRIBUTION-SETUP.md": "5ee4094d48b6",
+          "scripts/release/__tests__/publish-workflow.test.ts": "43a60adfdefb",
           "scripts/release/installed-package-smoke.mjs": "03a8ccfbde7b",
           "scripts/release/__tests__/smoke-package.test.ts": "9a676663b7cc",
           "scripts/release/validate-package.mjs": "6d998b88ee46"
         },
-        "meaning": "9bc337aaa539",
-        "structure": "82b6a043a973"
+        "meaning": "8db91365b203",
+        "structure": "36237a0d60a7"
       }
     },
     {
@@ -221,7 +227,7 @@
         "on": "2026-12-23",
         "by": "script",
         "sources": {
-          "contract.md": "f11aa1a605ff",
+          "contract.md": "2fff9367e1f6",
           "packages/graph/src/drivers/falkordb-shared.ts#ensureSchemaImpl": "004ec2f219fe",
           "packages/graph/src/knowledge-operations.ts": "8f416a49830a",
           "packages/graph/src/__tests__/knowledge-integrity.test.ts": "1f128226f8ae",

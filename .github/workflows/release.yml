@@ -297,33 +297,56 @@ jobs:
           echo "filename=$(node -p "const p=require('./tmp/release/package-result.json'); p.filename")" >> "$GITHUB_OUTPUT"
 
       - name: Publish with trusted publishing
+        shell: bash
         env:
+          VERSION: ${{ steps.metadata.outputs.version }}
           FILENAME: ${{ steps.metadata.outputs.filename }}
-        run: npm publish "tmp/release/$FILENAME" --access public
+        run: |
+          set -euo pipefail
+          package="@agntk/codegraph-mcp@$VERSION"
+          if metadata="$(npm view "$package" version dist.integrity --json --prefer-online)"; then
+            digest="$(openssl dgst -sha512 -binary "tmp/release/$FILENAME" | openssl base64 -A)"
+            if ! jq -se --arg version "$VERSION" --arg integrity "sha512-$digest" \
+              'length == 1 and .[0].version == $version and .[0]."dist.integrity" == $integrity' <<< "$metadata" >/dev/null; then
+              echo "$package version or integrity mismatch with the verified artifact. Refusing to publish." >&2
+              exit 1
+            fi
+            echo "$package matches the verified artifact. Skipping publication."
+          elif jq -se 'length == 1 and .[0].error.code == "E404"' <<< "$metadata" >/dev/null; then
+            npm publish "tmp/release/$FILENAME" --access public
+          else
+            echo "Unable to confirm that $package is unpublished. Refusing to publish." >&2
+            exit 1
+          fi
 
       - name: Wait for registry propagation
         shell: bash
         env:
           VERSION: ${{ steps.metadata.outputs.version }}
         run: |
-          for attempt in 1 2 3 4 5 6; do
-            if [[ "$(npm view "@agntk/codegraph-mcp@$VERSION" version --json 2>/dev/null)" == "\"$VERSION\"" ]]; then
+          package="@agntk/codegraph-mcp@$VERSION"
+          deadline=$((SECONDS + 900))
+          while true; do
+            if listed="$(npm view "$package" version --json --prefer-online --fetch-retries=0 --fetch-timeout=5000 2>/dev/null)" &&
+              [[ "$listed" == "\"$VERSION\"" ]]; then
               exit 0
             fi
-            if [[ "$attempt" == "6" ]]; then
-              echo "@agntk/codegraph-mcp@$VERSION did not become visible after six attempts" >&2
+            if (( SECONDS >= deadline )); then
+              echo "Timed out after 15 minutes waiting for npm to list $package. Check npm and rerun the publish job." >&2
               exit 1
             fi
-            sleep 10
+            sleep 15
           done
 
       - name: Verify registry package
         shell: bash
         env:
+          FILENAME: ${{ steps.metadata.outputs.filename }}
           VERSION: ${{ steps.metadata.outputs.version }}
         run: |
           mkdir -p tmp/registry
           npm pack "@agntk/codegraph-mcp@$VERSION" --pack-destination tmp/registry
+          cmp "tmp/release/$FILENAME" "tmp/registry/$FILENAME"
           node scripts/release/smoke-package.mjs \
             --tarball "tmp/registry/agntk-codegraph-mcp-$VERSION.tgz" \
             --version "$VERSION"
@@ -343,6 +366,10 @@ jobs:
           FILENAME: ${{ steps.metadata.outputs.filename }}
           VERSION: ${{ steps.metadata.outputs.version }}
         run: |
+          if gh release view "v$VERSION" >/dev/null; then
+            echo "GitHub release v$VERSION already exists. Leaving it unchanged."
+            exit 0
+          fi
           gh release create "v$VERSION" \
             "tmp/registry/$FILENAME" \
             "tmp/registry/$FILENAME.sha256" \

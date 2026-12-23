@@ -127,7 +127,8 @@ The workflow runs the repository gate, package gate, publication, bounded regist
 ## Recovery
 
 - If tag validation, audit, tests, build, package validation, or package smoke fails before publication, fix the branch and create a new version commit and tag.
-- If npm publication succeeds but registry verification or GitHub release creation fails, do not try to publish the same version again. Verify the existing registry artifact, fix the automation, and create the missing GitHub release manually or ship a new patch version.
+- The publish job polls npm every 15 seconds for up to about 15 minutes. If publication succeeds but a later step fails, confirm npm lists the version and rerun only the failed publish job while the verified artifact is available (three days). A full rerun repeats the unpublished-version check.
+- The publish job skips publication only when the exact version’s SHA-512 integrity matches the verified tarball. It compares the downloaded bytes, runs the registry smoke test, regenerates the checksum and leaves an existing GitHub release unchanged. Investigate any mismatch before proceeding.
 - If the manual `0.1.0` publication succeeds but bootstrap finalization fails before the tag is created, fix the workflow and rerun it with `bootstrap_version` set to `0.1.0`. If the tag exists, do not rerun the bootstrap path; verify the registry artifact and create only the missing GitHub release.
 - Do not unpublish a valid public release to reuse its version. npm versions are immutable release identifiers.
 - If trusted publishing fails, confirm the npm owner, repository, workflow filename, and `npm` environment match exactly. Do not fall back to a long-lived token.
