@@ -4,7 +4,6 @@
  */
 
 import type { Graph } from 'falkordb';
-import { existsSync } from 'node:fs';
 import { trace, toErrorMessage } from '@codegraph/logger';
 import type { DatabaseDriver, DriverConfig, CypherDialect } from './driver';
 import { FalkorDBDriver } from './drivers/falkordb';
@@ -374,16 +373,9 @@ export async function getConfiguredEmbeddedDataPath(): Promise<string> {
 export function supportsEmbeddedPlatform(
   platform: NodeJS.Platform = process.platform,
   architecture: string = process.arch,
-  fileExists: (path: string) => boolean = existsSync,
 ): boolean {
-  if (platform === 'linux' && architecture === 'x64') return true;
-  if (platform !== 'darwin' || architecture !== 'arm64') return false;
-
-  return [
-    '/opt/homebrew/opt/libomp/lib/libomp.dylib',
-    '/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib',
-    '/opt/homebrew/opt/openssl@3/lib/libcrypto.3.dylib',
-  ].every(fileExists);
+  return (platform === 'linux' && architecture === 'x64')
+    || (platform === 'darwin' && architecture === 'arm64');
 }
 
 async function detectDefaultDriver(): Promise<'falkordb' | 'falkordblite'> {
@@ -402,13 +394,15 @@ async function detectDefaultDriver(): Promise<'falkordb' | 'falkordblite'> {
   }
 }
 
-// Redis logs the actual dyld error after its startup banner. Preserve continuation
+// Valkey logs the actual dyld error after its startup banner. Preserve continuation
 // lines such as the list of paths searched for a missing library.
 export function embeddedConnectionMessage(
   message: string,
   platform: NodeJS.Platform = process.platform,
   architecture: string = process.arch,
 ): string {
+  const incompatible = message.match(/Can't handle RDB format version \d+/);
+  if (incompatible) return incompatible[0];
   if (platform !== 'darwin' || architecture !== 'arm64') return message;
   const cause = message.split('falkordb.so failed to load: ')[1]?.split(/\n.*# Can't load module/)[0];
   return cause ? `FalkorDB module failed to load: ${cause.trim()}` : message;
@@ -421,8 +415,11 @@ export function embeddedConnectionMessage(
  */
 export function embeddedConnectionHint(message: string): string {
   if (message.includes('Embedded database path')) return '';
+  if (message.startsWith("Can't handle RDB format version")) {
+    return '\nHint: Back up the old database folder, set CODEGRAPH_DB_PATH to a new empty folder and reindex.';
+  }
   if (message.startsWith('FalkorDB module failed to load:')) {
-    return '\nHint: Verify the Apple silicon runtime libraries (brew install libomp openssl@3) ' +
+    return '\nHint: Reinstall the embedded platform package ' +
       'or use external FalkorDB with CODEGRAPH_DRIVER=falkordb.';
   }
   if (/did not become ready/i.test(message)) {

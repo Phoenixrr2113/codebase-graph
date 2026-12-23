@@ -2,3 +2,7 @@ packages:
   - "packages/*"
   - "apps/*"
   - "benchmarks/*"
+
+# FalkorDBLite 1.x requires a 6.x client.
+catalog:
+  falkordb: ^6.9.3

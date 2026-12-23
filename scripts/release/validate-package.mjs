@@ -138,8 +138,8 @@ export async function validatePackageDirectory(directoryUrl) {
     violations.push(`package.json bugs.url must be ${canonicalIssues}`);
   }
   const engines = requireRecord(manifest.engines, 'package.json engines', violations);
-  if (engines.node !== '>=20.0.0') {
-    violations.push('package.json engines.node must be >=20.0.0');
+  if (engines.node !== '>=22.0.0') {
+    violations.push('package.json engines.node must be >=22.0.0');
   }
   const publishConfig = requireRecord(
     manifest.publishConfig,

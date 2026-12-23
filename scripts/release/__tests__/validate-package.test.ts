@@ -41,7 +41,7 @@ function createValidFixture(): string {
     },
     homepage: 'https://v0-landing-page-build-kappa-virid.vercel.app',
     bugs: { url: 'https://github.com/Phoenixrr2113/codebase-graph/issues' },
-    engines: { node: '>=20.0.0' },
+    engines: { node: '>=22.0.0' },
     publishConfig: { access: 'public' },
     bin: {
       'codegraph-mcp': 'bin/codegraph-mcp.mjs',

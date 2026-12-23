@@ -97,7 +97,7 @@ await build({
   bundle: true,
   splitting: true,
   platform: 'node',
-  target: 'node20',
+  target: 'node22',
   format: 'esm',
   sourcemap: false,
   conditions: ['import', 'node'],
@@ -130,7 +130,7 @@ writeFileSync(
   resolve(outputDirectory, 'README.md'),
   `# CodeGraph MCP Server
 
-Index code into a graph for MCP agents or explore it in the browser dashboard. Node.js 20 or newer is required.
+Index code into a graph for MCP agents or explore it in the browser dashboard. Node.js 22 or newer is required.
 
 ## Agent-first with MCP
 
@@ -171,13 +171,15 @@ Open the URL printed by the process. A fresh database opens on setup. Confirm st
 
 ## Platform and storage
 
+> **Upgrading from 0.1.0?** The embedded engine changed from Redis to Valkey. Valkey could not open our old graph (RDB format 12). Do not assume 0.1.0 can reopen a graph used by the new engine. Stop all Red Pushpin processes and copy the database folder before upgrading. To rebuild, set \`CODEGRAPH_DB_PATH\` to a new empty folder and run a full reindex.
+
 | Platform | Storage | Prerequisites |
 | --- | --- | --- |
-| Linux x64 | Embedded FalkorDBLite | Node.js 20 or newer |
-| macOS Apple silicon | Embedded FalkorDBLite | Node.js 20 or newer, \`brew install libomp openssl@3\` |
-| macOS Intel | External FalkorDB | Node.js 20 or newer |
-| Windows x64 | External FalkorDB | Node.js 20 or newer |
-| Linux arm64 | External FalkorDB | Node.js 20 or newer |
+| Linux x64 | Embedded FalkorDBLite | Node.js 22 or newer |
+| macOS Apple silicon | Embedded FalkorDBLite | Node.js 22 or newer |
+| macOS Intel | External FalkorDB | Node.js 22 or newer |
+| Windows x64 | External FalkorDB | Node.js 22 or newer |
+| Linux arm64 | External FalkorDB | Node.js 22 or newer |
 
 For external FalkorDB, set \`CODEGRAPH_DRIVER=falkordb\` with \`FALKORDB_URL\`, or with \`FALKORDB_HOST\` and \`FALKORDB_PORT\`.
 

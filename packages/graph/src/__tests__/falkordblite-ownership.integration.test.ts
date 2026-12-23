@@ -40,7 +40,7 @@ function serverPidsOf(parentPid: number): number[] {
   return output
     .split('\n')
     .map((line) => line.trim().split(/\s+/))
-    .filter((parts) => Number(parts[1]) === parentPid && parts.slice(2).join(' ').includes('redis-server'))
+    .filter((parts) => Number(parts[1]) === parentPid && parts.slice(2).join(' ').includes('valkey-server'))
     .map((parts) => Number(parts[0]));
 }
 
@@ -95,7 +95,7 @@ describeIfAvailable('FalkorDBLite data-path ownership', () => {
 
   afterEach(async () => {
     for (const child of children.splice(0)) {
-      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      if (child.exitCode === null && child.signalCode === null) await closeWorker(child);
     }
     for (const dataPath of dataPaths.splice(0)) {
       await rm(dataPath, { recursive: true, force: true });
@@ -161,7 +161,7 @@ describeIfAvailable('FalkorDBLite data-path ownership', () => {
     expect(claimFiles[0]).toMatch(new RegExp(`^claim-${ready.pid}-`));
     await expect(
       readFile(join(dataPath, '.codegraph-embedded-owner.json'), 'utf8'),
-    ).resolves.toContain('"graphProtocolVersion":"1"');
+    ).resolves.toContain('"graphProtocolVersion":"2"');
   }, 180_000);
 
   it('resolves simultaneous starts to one server owner', async () => {
@@ -180,7 +180,7 @@ describeIfAvailable('FalkorDBLite data-path ownership', () => {
     expect(lease).toMatchObject({
       version: 1,
       dataPath,
-      graphProtocolVersion: '1',
+      graphProtocolVersion: '2',
     });
     expect(typeof lease['ownerPid']).toBe('number');
     expect(typeof lease['ownerStartToken']).toBe('string');
@@ -201,7 +201,7 @@ describeIfAvailable('FalkorDBLite data-path ownership', () => {
     const ready = await waitForMessage(owner, 'ready');
     const leasePath = join(dataPath, '.codegraph-embedded-owner.json');
     const lease = JSON.parse(await readFile(leasePath, 'utf8')) as Record<string, unknown>;
-    lease['graphProtocolVersion'] = 'incompatible';
+    lease['graphProtocolVersion'] = '1';
     await writeFile(leasePath, JSON.stringify(lease), { mode: 0o600 });
     await chmod(leasePath, 0o600);
 

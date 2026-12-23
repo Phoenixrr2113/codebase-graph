@@ -2,9 +2,9 @@
  * Embedded driver lifecycle: shutdown ownership and the startup budget.
  *
  * connect() removes the wrapper's SIGINT/SIGTERM handlers so they cannot stop
- * Redis before our client disconnects. That is only safe if we put our own
+ * Valkey before our client disconnects. That is only safe if we put our own
  * handlers in their place, because a process killed by a signal never runs its
- * 'exit' handlers, and the spawned redis-server would outlive us.
+ * 'exit' handlers, and the spawned valkey-server would outlive us.
  */
 
 import { describe, it, expect } from 'vitest';
@@ -58,15 +58,15 @@ describe('resolveStartupTimeout', () => {
 
 describe('embeddedConnectionHint', () => {
   it('points at the startup budget when the server ran out of time', () => {
-    const hint = embeddedConnectionHint('redis-server did not become ready within 10000ms');
+    const hint = embeddedConnectionHint('valkey-server did not become ready within 10000ms');
     expect(hint).toContain('CODEGRAPH_DB_STARTUP_TIMEOUT_MS');
     expect(hint).not.toContain('pnpm add falkordblite');
   });
 
   it('surfaces the Apple silicon loader diagnostic and gives a usable fallback', () => {
-    const cause = "dlopen(...): symbol not found in flat namespace '_CFRelease'";
+    const cause = "dlopen(...): not a mach-o file";
     const log = [
-      'redis-server exited with code 1 before becoming ready.',
+      'valkey-server exited with code 1 before becoming ready.',
       `# Module /tmp/falkordb.so failed to load: ${cause}`,
       "# Can't load module from /tmp/falkordb.so: server aborting",
     ].join('\n');
@@ -74,6 +74,12 @@ describe('embeddedConnectionHint', () => {
     expect(message).toBe(`FalkorDB module failed to load: ${cause}`);
     expect(embeddedConnectionHint(message)).toContain('CODEGRAPH_DRIVER=falkordb');
     expect(embeddedConnectionMessage(log, 'linux', 'x64')).toBe(log);
+  });
+
+  it('explains an incompatible snapshot without suggesting a reinstall', () => {
+    const message = embeddedConnectionMessage("stdout: startup\n# Can't handle RDB format version 12\n# Fatal error loading the DB");
+    expect(message).toBe("Can't handle RDB format version 12");
+    expect(embeddedConnectionHint(message)).toContain('CODEGRAPH_DB_PATH');
   });
 
   it('still suggests installing when the package is the problem', () => {

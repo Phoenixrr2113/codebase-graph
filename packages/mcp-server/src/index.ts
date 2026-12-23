@@ -15,11 +15,11 @@ process.env.CODEGRAPH_LOG_STDERR = 'true';
 process.stdout.on('error', () => {});
 process.stderr.on('error', () => {});
 
-// Node 20+ required (global fetch, crypto.randomUUID, etc.)
+// The FalkorDB client requires Node 22 or newer.
 const [major] = process.versions.node.split('.').map(Number);
-if (major != null && major < 20) {
+if (major != null && major < 22) {
   process.stderr.write(
-    `[CodeGraph] Error: Node.js >= 20.0.0 required (found ${process.versions.node}). ` +
+    `[CodeGraph] Error: Node.js >= 22.0.0 required (found ${process.versions.node}). ` +
     `Please update Node.js or configure Claude Desktop to use a newer version.\n`
   );
   process.exit(1);

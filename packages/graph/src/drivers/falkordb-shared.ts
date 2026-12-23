@@ -5,7 +5,7 @@
  * identical.
  */
 
-import type { Graph } from 'falkordb';
+import type { Graph, QueryStatistics } from 'falkordb';
 import { ConstraintType, EntityType } from 'falkordb';
 import type { QueryOptions as FalkorQueryOptions } from 'falkordb/dist/src/commands';
 import type { QueryParams } from '../client';
@@ -80,6 +80,21 @@ export async function readStoredEmbeddingProfile(graph: Graph): Promise<Embeddin
 // Shared query execution
 // ============================================================================
 
+// The client now parses the server's statistic lines. Preserve the public
+// string[] reply for graph, dashboard and MCP callers.
+function queryMetadata(stats: QueryStatistics): string[] {
+  const { cachedExecution, queryInternalExecutionTime, ...counters } = stats;
+  const lines: string[] = [];
+  for (const [key, value] of Object.entries(counters)) {
+    if (!value) continue;
+    const name = key.replace(/[A-Z]/g, (letter) => ` ${letter.toLowerCase()}`);
+    lines.push(`${name.charAt(0).toUpperCase()}${name.slice(1)}: ${value}`);
+  }
+  lines.push(`Cached execution: ${Number(cachedExecution)}`);
+  lines.push(`Query internal execution time: ${queryInternalExecutionTime} milliseconds`);
+  return lines;
+}
+
 /**
  * Execute a read-write query on a FalkorDB Graph instance.
  */
@@ -96,7 +111,7 @@ export async function executeQuery<T>(
   const result = await graph.query<T>(cypher, opts as unknown as FalkorQueryOptions);
   return {
     data: result.data ?? [],
-    metadata: result.metadata ?? [],
+    metadata: queryMetadata(result.stats),
   };
 }
 
@@ -116,7 +131,7 @@ export async function executeRoQuery<T>(
   const result = await graph.roQuery<T>(cypher, opts as unknown as FalkorQueryOptions);
   return {
     data: result.data ?? [],
-    metadata: result.metadata ?? [],
+    metadata: queryMetadata(result.stats),
   };
 }
 

@@ -1,18 +1,17 @@
-import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
-import { prepareEmbeddedLauncher, resolveEmbeddedBinaryPaths } from '../drivers/falkordblite';
+import { prepareEmbeddedBinaries, resolveEmbeddedBinaryPaths } from '../drivers/falkordblite';
 
 describe('resolveEmbeddedBinaryPaths', () => {
-  it('resolves the pinned direct platform package on Apple silicon', () => {
+  it('resolves the provider’s platform package on Apple silicon', () => {
     const resolvePackage = vi.fn().mockReturnValue(
       '/runtime/@falkordblite/darwin-arm64/package.json',
     );
 
     expect(resolveEmbeddedBinaryPaths('darwin', 'arm64', resolvePackage)).toEqual({
-      redisServerPath: '/runtime/@falkordblite/darwin-arm64/bin/redis-server',
+      valkeyServerPath: '/runtime/@falkordblite/darwin-arm64/bin/valkey-server',
       modulePath: '/runtime/@falkordblite/darwin-arm64/bin/falkordb.so',
     });
     expect(resolvePackage).toHaveBeenCalledWith('@falkordblite/darwin-arm64/package.json');
@@ -26,45 +25,29 @@ describe('resolveEmbeddedBinaryPaths', () => {
   });
 });
 
-describe('prepareEmbeddedLauncher', () => {
-  it.each([['linux', 'x64'], ['darwin', 'x64'], ['win32', 'arm64']] as const)(
-    'keeps the original server on %s-%s',
-    (platform, arch) => {
-      const paths = { redisServerPath: '/bin/redis-server', modulePath: '/bin/falkordb.so' };
-      expect(prepareEmbeddedLauncher(paths, platform, arch)).toBeUndefined();
-    },
-  );
-
-  it.skipIf(process.platform === 'win32')('keeps quoted paths literal and restores execute permission privately', () => {
-    const dir = mkdtempSync(join(tmpdir(), `User's "test" $(false) `));
-    const redisServerPath = join(dir, 'redis-server');
+describe('prepareEmbeddedBinaries', () => {
+  it.skipIf(process.platform === 'win32')('stages quoted paths and missing execute bits without changing the install', () => {
+    const dataPath = mkdtempSync(join(tmpdir(), 'cg-stage-'));
+    const dir = mkdtempSync(join(tmpdir(), `User's "test" `));
+    const valkeyServerPath = join(dir, 'valkey-server');
     const modulePath = join(dir, 'falkordb.so');
     try {
-      symlinkSync(process.execPath, redisServerPath);
+      symlinkSync(process.execPath, valkeyServerPath);
       writeFileSync(modulePath, 'module', { mode: 0o444 });
-      const launcher = prepareEmbeddedLauncher(
-        { redisServerPath, modulePath }, 'darwin', 'arm64', '/usr/lib/libSystem.B.dylib',
-      );
-      if (!launcher) throw new Error('Missing Apple silicon launcher');
+      const staged = prepareEmbeddedBinaries({ valkeyServerPath, modulePath }, dataPath);
+      if (!staged) throw new Error('Expected private staging');
       try {
-        const config = join(dir, 'redis.conf');
-        const output = execFileSync(launcher.paths.redisServerPath, [
-          '-p', 'JSON.stringify([process.env.DYLD_INSERT_LIBRARIES, process.argv[1]])', config,
-        ], { encoding: 'utf8' });
-        expect(JSON.parse(output)).toEqual([
-          '/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation:/usr/lib/libSystem.B.dylib',
-          config,
-        ]);
-        expect(launcher.paths.modulePath).not.toMatch(/[\s'"]/);
-        expect(readFileSync(launcher.paths.modulePath, 'utf8')).toBe('module');
-        expect(statSync(launcher.paths.modulePath).mode & 0o100).toBe(0o100);
+        expect(staged.paths.modulePath).not.toMatch(/[\s'"]/);
+        expect(readFileSync(staged.paths.modulePath, 'utf8')).toBe('module');
+        expect(statSync(staged.paths.modulePath).mode & 0o100).toBe(0o100);
         expect(statSync(modulePath).mode & 0o100).toBe(0);
       } finally {
-        launcher.cleanup();
+        staged.cleanup();
       }
-      expect(existsSync(launcher.paths.redisServerPath)).toBe(false);
+      expect(existsSync(staged.paths.valkeyServerPath)).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+      rmSync(dataPath, { recursive: true, force: true });
     }
   });
 });

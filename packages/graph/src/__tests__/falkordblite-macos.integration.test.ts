@@ -9,11 +9,9 @@ it.runIf(process.platform === 'darwin' && process.arch === 'arm64')(
   async () => {
     const databasePath = await mkdtemp(join(tmpdir(), 'cg-mac-'));
     const open = () => createClient({ driver: 'falkordblite', databasePath, graphName: 'mac' });
-    const before = process.env['DYLD_INSERT_LIBRARIES'];
     try {
       const writer = await open();
       try {
-        expect(process.env['DYLD_INSERT_LIBRARIES']).toBe(before);
         await writer.query('CREATE (:Marker {value: 27})');
       } finally {
         await writer.close();

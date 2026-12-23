@@ -2,13 +2,13 @@
  * FalkorDBLite Integration Tests
  *
  * Tests the embedded FalkorDB driver (no Docker needed).
- * Requires: redis-server installed (brew install redis) and falkordblite npm package.
+ * Requires the falkordblite npm package and its platform binaries.
  *
  * These tests verify that FalkorDBLite:
  *  1. Opens an embedded instance with a temp data directory
  *  2. Supports the same Graph API as remote FalkorDB
  *  3. Persists data across graph operations within a session
- *  4. Closes cleanly (stops Redis subprocess)
+ *  4. Closes cleanly (stops Valkey subprocess)
  */
 
 import { describe, it, expect, beforeAll, afterAll } from 'vitest';
@@ -109,6 +109,15 @@ describeIfAvailable('FalkorDBLite Driver', () => {
     expect(client.graph).not.toBeNull();
     // FalkorDBLite reuses the falkorDialect (same engine)
     expect(client.dialect.driverType).toBe('falkordb');
+  });
+
+  it('preserves write counters and read timing in public query metadata', async () => {
+    const write = await client.query('CREATE (:StatsProbe)');
+    expect(write.metadata).toContain('Nodes created: 1');
+    const read = await client.roQuery('MATCH (p:StatsProbe) RETURN count(p)');
+    expect(read.metadata).toContainEqual(expect.stringMatching(/^Cached execution: [01]$/));
+    expect(read.metadata).toContainEqual(expect.stringMatching(/^Query internal execution time: .* milliseconds$/));
+    await client.query('MATCH (p:StatsProbe) DELETE p');
   });
 
   // ---------- File CRUD ----------
@@ -272,7 +281,7 @@ describeIfAvailable('FalkorDBLite Knowledge Operations', () => {
 
   it('should create a knowledge relationship', async () => {
     await kg.createEntity({
-      text: 'Redis',
+      text: 'Valkey',
       type: 'Technology',
       confidence: 0.9,
     });
@@ -280,11 +289,11 @@ describeIfAvailable('FalkorDBLite Knowledge Operations', () => {
     await kg.createRelationship({
       headText: 'FalkorDBLite',
       headType: 'Technology',
-      tailText: 'Redis',
+      tailText: 'Valkey',
       tailType: 'Technology',
       type: 'USES',
       confidence: 0.85,
-      fact: 'FalkorDBLite embeds Redis as its storage engine',
+      fact: 'FalkorDBLite embeds Valkey as its storage engine',
     });
 
     const rels = await kg.getRelationships({ entityText: 'FalkorDBLite' });
