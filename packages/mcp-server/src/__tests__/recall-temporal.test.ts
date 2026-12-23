@@ -19,7 +19,8 @@ import { handleRecall } from '../tools/knowledge';
 
 // ─── Mock @codegraph/core ─────────────────────────────────────────────────────
 
-vi.mock('@codegraph/core', () => ({
+vi.mock('@codegraph/core', async (original) => ({
+  knowledgeTime: (await original<typeof import('@codegraph/core')>()).knowledgeTime,
   knowledgeService: {
     queryAtPointInTime: vi.fn(),
     queryChangesInRange: vi.fn(),

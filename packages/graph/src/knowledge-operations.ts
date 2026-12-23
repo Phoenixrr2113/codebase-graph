@@ -392,7 +392,7 @@ const FACT_FIELDS = `h.id AS headId, h.text AS headText, h.type AS headType, CAS
   id(r) AS version, coalesce(r.withdrawn,false) AS withdrawn, r.forget_reason AS forgetReason,
   coalesce(r.effective_at,r.valid_at,r.created_at,0) AS effectiveAt,r.valid_at AS validAt, r.invalid_at AS invalidAt, r.expired_at AS expiredAt, r.forget_after AS forgetAfter,
   r.source AS source, r.turnId AS turnId,
-  [item IN coalesce(r.turns,[]) | {source:item[0], turnId:item[1], time:CASE WHEN item[2] <> '' THEN item[2] END}] AS turns, CASE WHEN r.sampleIds IS NULL THEN [] ELSE ${sources('r.sampleIds')} END AS sampleIds,
+  [item IN coalesce(r.turns,[]) | {source:item[0], turnId:item[1], time:CASE WHEN item[2] <> '' THEN item[2] END}] AS turns, r.sampleIds AS sampleIds,
   coalesce(r.origin,'unknown') AS origin, coalesce(r.verification,'unknown') AS verification, r.evidence AS evidence, r.citations AS citations`;
 
 const PAIR = `
@@ -530,11 +530,12 @@ const KG_CYPHER = {
 // Implementation
 // ============================================================================
 
-// Reuse the single upsert, retaining each input row through legacy scope repair.
+// Compact positional rows avoid repeating field names in every Cypher parameter.
+const columns = ['index','id','text','type','scope','confidence','sampleId','properties','origin','verification','evidence'];
 const BATCH_ENTITIES = 'UNWIND $batch AS row ' + KG_CYPHER.UPSERT_ENTITY
-  .replace('WITH count(legacy)', 'WITH row, count(legacy)')
-  .replace('RETURN n.id', 'RETURN row.index AS index, n.id')
-  .replace(/\$(\w+)/g,'row.$1');
+  .slice(KG_CYPHER.UPSERT_ENTITY.indexOf('MERGE (n:Entity'))
+  .replace('RETURN n.id', 'RETURN row[0] AS index, n.id')
+  .replace(/\$(\w+)/g,(token,key:string)=>key==='now'?token:`row[${columns.indexOf(key)}]`);
 
 class KnowledgeOperationsImpl implements KnowledgeOperations {
   constructor(private readonly client: GraphClient) {}
@@ -720,8 +721,10 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
     const params: QueryParams = { now: q.at ?? Date.now(), limit: q.limit ?? 50 };
     const where: string[] = [];
     let match = '(h:Entity)-[r:RELATES_TO]->(t:Entity)';
+    // With both predicates, anchor the index lookup on the selective title.
+    // Scanning a common type first can touch every entity in the graph.
     const endpoint = (node: string): string => [
-      q.textContains && node + '.text CONTAINS $contains', q.entityText && node + '.text=$entityText', q.entityType && node + '.type=$entityType',
+      q.textContains && node + '.text CONTAINS $contains', q.entityText && node + '.text=$entityText', q.entityType && (q.entityText ? 'coalesce('+node+'.type,null)=$entityType' : node+'.type=$entityType'),
     ].filter(Boolean).join(' AND ');
     if (q.entityText || q.entityType || q.textContains) {
       params.contains = q.textContains ?? null;
@@ -776,7 +779,9 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
       .replace('coalesce(r.turns,[])',`[c IN ${citation} WHERE c[1]<>'' | [c[0],c[1],c[2]]]`) : FACT_FIELDS;
     const query = `MATCH ${match} ${where.length ? 'WHERE '+where.join(' AND ') : ''} ${directed}
       RETURN ${fields}${extra} ${order} LIMIT ${vector ? '$k' : '$limit'}`;
-    return (await this.client.roQuery<T>(query, { params })).data;
+    const rows = (await this.client.roQuery<T>(query, { params })).data;
+    for (const row of rows) row.sampleIds = [...new Set((row.sampleIds ?? []).flat(Infinity).filter(s=>typeof s==='string'))];
+    return rows;
   }
 
   @trace()
@@ -784,6 +789,8 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
     const outcomes: NonNullable<ImportResult['outcomes']> = [];
     let nodes = 0;
     let edges = 0;
+    // A legacy writer may have added unscoped records since setup.
+    if (entities.length) await this.client.query('MATCH (e:Entity) WHERE e.scope IS NULL SET e.scope=-1');
     const batch: QueryParams[] = [];
     const seen = new Set<string>();
     const storeOne = async (index: number): Promise<void> => {
@@ -799,7 +806,7 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
     const flush = async (): Promise<void> => {
       if (!batch.length) return;
       try {
-        const result = await this.client.query<{index:number;id:string}>(BATCH_ENTITIES,{params:{batch}});
+        const result = await this.client.query<{index:number;id:string}>(BATCH_ENTITIES,{params:{batch:batch.map(row=>columns.map(key=>row[key])),now:Date.now()}});
         if (result.data.length !== batch.length) throw new Error('Incomplete entity batch');
         for (const {index,id} of result.data) outcomes.push({kind:'entity',index,id,stored:true});
         nodes += batch.length;
