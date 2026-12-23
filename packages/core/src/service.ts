@@ -97,7 +97,7 @@ class CodeGraphServiceImpl {
 
   async search(
     query: string,
-    options?: { limit?: number; scope?: string },
+    options?: { project?: string; limit?: number; scope?: string },
   ): Promise<EnrichedV2Result> {
     return searchImpl(query, options);
   }

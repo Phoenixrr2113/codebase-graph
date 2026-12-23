@@ -86,7 +86,7 @@ export const linkCommand = new Command('link')
           return;
         }
 
-        const inputs = allEntities.map((e) => ({ text: e.text, type: e.type }));
+        const inputs = allEntities.map((e) => ({ text: e.text, type: e.type, project: e.project }));
 
         const result = await linkEntitiesToCode(inputs, client, kgOps, {
           minConfidence: 0.85,

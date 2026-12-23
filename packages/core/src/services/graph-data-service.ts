@@ -36,7 +36,12 @@ function projectDashboardValue(value: unknown): unknown {
 }
 
 function projectDashboardProperties(props: Record<string, unknown>): Record<string, unknown> {
-  return projectDashboardValue(props) as Record<string, unknown>;
+  const data = projectDashboardValue(props) as Record<string, unknown>;
+  if ('scope' in props && 'text' in props) {
+    data['project'] = typeof props['scope'] === 'string' ? props['scope'] : '';
+    delete data['scope'];
+  }
+  return data;
 }
 
 // ============================================================================
@@ -223,7 +228,9 @@ export async function getEntityWithConnectionsImpl(
        OR ('Section:' + n.filePath + ':' + toString(n.startLine)) = $id
        OR ('CodeBlock:' + n.filePath + ':' + toString(n.startLine)) = $id
        OR ('Link:' + n.filePath + ':' + toString(n.line) + ':' + n.target) = $id
-       OR ('Entity:' + n.type + ':' + n.text) = $id
+       OR (coalesce(n.scope,-1)=-1 AND ('Entity:' + n.type + ':' + n.text) = $id)
+    WITH collect(n) AS matches WHERE size(matches)=1
+    WITH matches[0] AS n
     OPTIONAL MATCH (inNode)-[inEdge]->(n)
     OPTIONAL MATCH (n)-[outEdge]->(outNode)
     RETURN n, ${dialect.labelsExpr('n')} as labels,
@@ -237,12 +244,13 @@ export async function getEntityWithConnectionsImpl(
   }
 
   const firstRow = result.data[0]!;
+  const props = extractNodeProps(firstRow.n);
   const entity = {
     id,
     label: (firstRow.labels[0] ?? 'Unknown') as GraphNode['label'],
-    displayName: (firstRow.n['name'] as string) ?? (firstRow.n['path'] as string) ?? 'unknown',
+    displayName: (props['text'] as string) ?? (props['name'] as string) ?? (firstRow.n['path'] as string) ?? 'unknown',
     filePath: (firstRow.n['filePath'] as string) ?? (firstRow.n['path'] as string),
-    data: projectDashboardProperties(firstRow.n) as unknown as GraphNode['data'],
+    data: projectDashboardProperties(props) as unknown as GraphNode['data'],
   };
 
   const incomingEdges: GraphEdge[] = [];
@@ -256,7 +264,7 @@ export async function getEntityWithConnectionsImpl(
         seenEdges.add(edgeId);
         incomingEdges.push({
           id: edgeId,
-          source: (row.inNode['name'] as string) ?? (row.inNode['path'] as string) ?? 'unknown',
+          source: (extractNodeProps(row.inNode)['id'] as string) ?? (row.inNode['name'] as string) ?? (row.inNode['path'] as string) ?? 'unknown',
           target: id,
           label: row.inType as GraphEdge['label'],
           data: projectDashboardProperties(row.inEdge) as unknown as GraphEdge['data'],
@@ -271,7 +279,7 @@ export async function getEntityWithConnectionsImpl(
         outgoingEdges.push({
           id: edgeId,
           source: id,
-          target: (row.outNode['name'] as string) ?? (row.outNode['path'] as string) ?? 'unknown',
+          target: (extractNodeProps(row.outNode)['id'] as string) ?? (row.outNode['name'] as string) ?? (row.outNode['path'] as string) ?? 'unknown',
           label: row.outType as GraphEdge['label'],
           data: projectDashboardProperties(row.outEdge) as unknown as GraphEdge['data'],
         });
@@ -321,7 +329,7 @@ export async function getNodesPaginatedImpl(options: NodesQueryOptions = {}): Pr
 
   // Search query filter
   if (query) {
-    conditions.push('(toLower(n.name) CONTAINS toLower($query) OR toLower(n.filePath) CONTAINS toLower($query))');
+    conditions.push('(toLower(coalesce(n.name,n.text)) CONTAINS toLower($query) OR toLower(n.filePath) CONTAINS toLower($query))');
     params.query = query;
   }
 
@@ -359,13 +367,13 @@ export async function getNodesPaginatedImpl(options: NodesQueryOptions = {}): Pr
       : typeof row.labels === 'string'
         ? [row.labels]
         : normalized.labels;
-    const nodeLabel = getLabelFromLabels(labelsArr);
+    const nodeLabel = labelsArr.includes('Entity') ? 'Entity' : getLabelFromLabels(labelsArr);
     const nodeId = generateNodeId(nodeLabel, props);
 
     return {
       id: nodeId,
       label: nodeLabel,
-      displayName: (props['name'] as string) ?? (props['filePath'] as string) ?? 'unknown',
+      displayName: (props['name'] as string) ?? (props['text'] as string) ?? (props['filePath'] as string) ?? 'unknown',
       filePath: (props['filePath'] as string),
       data: projectDashboardProperties(props) as unknown as GraphNode['data'],
     } as GraphNode;
@@ -428,7 +436,7 @@ export async function getNeighborsImpl(
     OR ('Section:' + center.filePath + ':' + toString(center.startLine)) = $id
     OR ('CodeBlock:' + center.filePath + ':' + toString(center.startLine)) = $id
     OR ('Link:' + center.filePath + ':' + toString(center.line) + ':' + center.target) = $id
-    OR ('Entity:' + center.type + ':' + center.text) = $id`;
+    OR (coalesce(center.scope,-1)=-1 AND ('Entity:' + center.type + ':' + center.text) = $id)`;
   const queryParams: Record<string, string | number | boolean | null | Array<unknown>> = { limit: depth * 50 };
   if (safeEdgeTypes && safeEdgeTypes.length > 0) {
     queryParams.edgeTypes = safeEdgeTypes;
@@ -444,8 +452,10 @@ export async function getNeighborsImpl(
   }>(`
     MATCH (center)
     WHERE ${centerMatch}
+    WITH collect(center) AS matches WHERE size(matches)=1
+    WITH matches[0] AS center
     MATCH ${cypherMatch}
-    WHERE neighbor.filePath IS NOT NULL OR neighbor.name IS NOT NULL OR neighbor.text IS NOT NULL ${edgeTypeFilter}
+    WHERE (neighbor.filePath IS NOT NULL OR neighbor.name IS NOT NULL OR neighbor.text IS NOT NULL) ${edgeTypeFilter}
     RETURN DISTINCT neighbor, ${dialect.labelsExpr('neighbor')} as neighborLabels, r, ${dialect.typeExpr('r')} as rType
     LIMIT $limit
   `, { params: queryParams });

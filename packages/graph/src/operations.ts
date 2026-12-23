@@ -1455,7 +1455,15 @@ export interface GraphOperations {
     nodeType: SymbolLabel,
     embedding: number[],
     limit?: number,
+    paths?: string[],
   ): Promise<VectorSearchResult[]>;
+}
+
+/** Use the same path boundaries for scoped vector, text and bridge searches. */
+export function codePathFilter(node: 'node' | 't' | 'n'): string {
+  return `any(p IN $paths WHERE CASE WHEN p STARTS WITH '/' THEN
+    ${node}.filePath = p OR ${node}.filePath STARTS WITH CASE WHEN p ENDS WITH '/' THEN p ELSE p + '/' END
+    ELSE ('/' + ${node}.filePath + '/') CONTAINS ('/' + CASE WHEN p ENDS WITH '/' THEN p ELSE p + '/' END) END)`;
 }
 
 /** Result from vector similarity search */
@@ -2822,6 +2830,7 @@ class GraphOperationsImpl implements GraphOperations {
     nodeType: SymbolLabel,
     embedding: number[],
     limit: number = 10,
+    paths: string[] = [],
   ): Promise<VectorSearchResult[]> {
     // Validate nodeType against allowlist — Cypher doesn't support parameterized labels
     // SYMBOL_LABELS is the shared source of truth (packages/types/src/labels.ts).
@@ -2835,9 +2844,12 @@ class GraphOperationsImpl implements GraphOperations {
     const startLineExpr = nodeType === 'Variable' ? 'node.line' : 'node.startLine';
     const startLineReturn = nodeType === 'File' ? '' : `, ${startLineExpr} AS startLine`;
 
+    const candidates = paths.length
+      ? `MATCH (node:${nodeType}) WHERE node.embedding IS NOT NULL AND ${codePathFilter('node')}
+         WITH node, vec.cosineDistance(node.embedding, vecf32($queryVec)) AS score ORDER BY score LIMIT $k`
+      : `CALL db.idx.vector.queryNodes('${nodeType}', 'embedding', $k, vecf32($queryVec)) YIELD node, score`;
     const cypher = `
-      CALL db.idx.vector.queryNodes('${nodeType}', 'embedding', $k, vecf32($queryVec))
-      YIELD node, score
+      ${candidates}
       RETURN node.id AS id, node.name AS name, ${filePathExpr} AS filePath${startLineReturn}, score,
              node.endLine AS endLine,
              node.complexity AS complexity,
@@ -2856,7 +2868,7 @@ class GraphOperationsImpl implements GraphOperations {
     let result: { data: Array<Record<string, unknown>> };
     try {
       result = await this.client.roQuery<Record<string, unknown>>(cypher, {
-        params: { queryVec: embedding, k: limit },
+        params: { queryVec: embedding, k: limit, ...(paths.length ? { paths } : {}) },
       });
     } catch (error) {
       // A missing vector index is an expected, benign state on a fresh graph.

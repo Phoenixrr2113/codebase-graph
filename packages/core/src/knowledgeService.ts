@@ -9,7 +9,7 @@
  */
 
 import type {
-  EntitySearchResult,
+  EntitySearchResult, EntityFilter, RelationshipFilter, KnowledgeEntity, KnowledgeRelationship, ImportResult, RelationshipResult,
   KnowledgeOperations,
   DecayConfig,
   TemporalQueryResult,
@@ -25,6 +25,8 @@ import { getGraphClient } from './graphClient';
 
 export interface KnowledgeStoreResult {
   entityId: string;
+  id: string;
+  project: string;
   text: string;
   type: string;
 }
@@ -39,7 +41,7 @@ export interface KnowledgeRelationshipStoreResult {
 export interface KnowledgeRecallResult {
   entity: string;
   relationshipCount: number;
-  relationships: Array<{
+  relationships: Array<RelationshipResult & {
     head: string;
     tail: string;
     type: string;
@@ -67,6 +69,7 @@ export interface KnowledgeFactResult {
   entities: number;
   relationships: number;
   sampleId: string;
+  outcomes?: ImportResult["outcomes"];
   extracted: {
     entities: Array<{ text: string; type: string }>;
     relationships: Array<{ head: string | undefined; tail: string | undefined; type: string }>;
@@ -86,6 +89,7 @@ export type ExtractAndStoreFn = (
   entities: number;
   relationships: number;
   sampleId: string;
+  outcomes?: ImportResult["outcomes"];
   annotated: {
     entities: Array<{ id: string; text: string; type: string }>;
     relationships: Array<{ headEntityId: string; tailEntityId: string; type: string }>;
@@ -98,16 +102,21 @@ export type ExtractAndStoreFn = (
  * runs: chunk → extract per episode with sliding context → store.
  * Provided by @codegraph/plugin-nlp.
  */
+interface ConversationOptions {
+  project?: string;
+  format?: string;
+  source?: string;
+  model?: string;
+  contextWindow?: number;
+  turns?: Array<{ id: string; text: string; speaker?: string; time?: string; timestamp?: string }>;
+}
 export type IngestConversationFn = (
   text: string,
   ops: KnowledgeOperations,
-  config?: {
-    format?: string;
-    source?: string;
-    model?: string;
-    contextWindow?: number;
-  },
+  config?: ConversationOptions,
 ) => Promise<{
+  unknownTimeTurns?: string[] | undefined;
+  outcomes?: ImportResult["outcomes"];
   totalEpisodes: number;
   episodesWithEntities: number;
   entities: number;
@@ -120,6 +129,8 @@ export type IngestConversationFn = (
 /** Result from ingestConversation */
 export interface KnowledgeConversationResult {
   ingested: true;
+  unknownTimeTurns?: string[] | undefined;
+  outcomes?: ImportResult["outcomes"];
   totalEpisodes: number;
   episodesWithEntities: number;
   entities: number;
@@ -142,17 +153,11 @@ class KnowledgeServiceImpl {
   async storeEntity(
     text: string,
     type: string,
-    options?: { confidence?: number; properties?: Record<string, unknown> },
+    options?: Omit<KnowledgeEntity, 'text' | 'type'>,
   ): Promise<KnowledgeStoreResult> {
     const ops = await getKnowledgeOps();
-    const entity: { text: string; type: string; confidence: number; properties?: Record<string, unknown> } = {
-      text,
-      type,
-      confidence: options?.confidence ?? 0.9,
-    };
-    if (options?.properties) entity.properties = options.properties;
-    const id = await ops.createEntity(entity);
-    return { entityId: id, text, type };
+    const id = await ops.createEntity({ ...options, text, type, confidence: options?.confidence ?? 0.9 });
+    return { entityId: id, id, text, type, project: options?.project ?? '' };
   }
 
   /**
@@ -166,11 +171,11 @@ class KnowledgeServiceImpl {
     tailText: string,
     tailType: string,
     relationType: string,
-    options?: { confidence?: number; fact?: string },
+    options?: Omit<KnowledgeRelationship, 'headText' | 'headType' | 'tailText' | 'tailType' | 'type'>,
   ): Promise<KnowledgeRelationshipStoreResult> {
     const ops = await getKnowledgeOps();
     const rel: Parameters<typeof ops.createRelationship>[0] = {
-      headText,
+      ...options, headText,
       headType,
       tailText,
       tailType,
@@ -198,7 +203,7 @@ class KnowledgeServiceImpl {
   async storeFact(
     text: string,
     extractAndStoreFn: ExtractAndStoreFn,
-    options?: { model?: string },
+    options?: { model?: string; project?: string; source?: string },
   ): Promise<KnowledgeFactResult> {
     if (!text || text.trim().length === 0) {
       throw new Error('Text is required');
@@ -207,6 +212,8 @@ class KnowledgeServiceImpl {
     const ops = await getKnowledgeOps();
     const graphClient = await getGraphClient();
     const config: Record<string, unknown> = { graphClient };
+    if (options?.source) config.sampleId = options.source;
+    if (options?.project) config.project = options.project;
     if (options?.model) {
       config.extractor = { model: options.model };
     }
@@ -217,7 +224,7 @@ class KnowledgeServiceImpl {
       stored: true,
       entities: result.entities,
       relationships: result.relationships,
-      sampleId: result.sampleId,
+      sampleId: result.sampleId, outcomes: result.outcomes,
       extracted: {
         entities: result.annotated.entities.map((e) => ({
           text: e.text,
@@ -239,18 +246,9 @@ class KnowledgeServiceImpl {
   /**
    * Search entities by type, text content, or both.
    */
-  async queryKnowledge(query?: {
-    type?: string;
-    textContains?: string;
-    limit?: number;
-  }): Promise<EntitySearchResult[]> {
+  async queryKnowledge(query?: EntityFilter): Promise<EntitySearchResult[]> {
     const ops = await getKnowledgeOps();
-    const searchQuery: Parameters<typeof ops.searchEntities>[0] = {
-      limit: query?.limit ?? 20,
-    };
-    if (query?.type !== undefined) searchQuery.type = query.type;
-    if (query?.textContains !== undefined) searchQuery.textContains = query.textContains;
-    return ops.searchEntities(searchQuery);
+    return ops.searchEntities({ ...query, limit: query?.limit ?? 20 });
   }
 
   /**
@@ -259,17 +257,17 @@ class KnowledgeServiceImpl {
    */
   async recall(
     text: string,
-    options?: { type?: string; relationType?: string; limit?: number; includeHistory?: boolean; includeExpired?: boolean },
+    options?: RelationshipFilter & { type?: string; includeHistory?: boolean },
   ): Promise<KnowledgeRecallResult> {
     const ops = await getKnowledgeOps();
 
     // Touch the entity to refresh relevance (it's being accessed)
     if (options?.type) {
-      await ops.touchEntity(text, options.type);
+      await ops.touchEntity(text, options.type, options.project);
     }
 
     const relQuery: Parameters<typeof ops.getRelationships>[0] = {
-      entityText: text,
+      ...options, entityText: text,
       limit: options?.limit ?? 50,
     };
     if (options?.type !== undefined) relQuery.entityType = options.type;
@@ -282,6 +280,7 @@ class KnowledgeServiceImpl {
       entity: text,
       relationshipCount: rels.length,
       relationships: rels.map((r) => ({
+        ...r,
         head: `${r.headText} (${r.headType})`,
         tail: `${r.tailText} (${r.tailType})`,
         type: r.relationType,
@@ -333,28 +332,17 @@ class KnowledgeServiceImpl {
   async ingestConversation(
     text: string,
     ingestConversationFn: IngestConversationFn,
-    options?: { format?: string; source?: string; model?: string; contextWindow?: number },
+    options?: ConversationOptions,
   ): Promise<KnowledgeConversationResult> {
-    if (!text || text.trim().length === 0) {
+    if (!options?.turns?.length && (!text || text.trim().length === 0)) {
       throw new Error('Conversation text is required');
     }
 
     const ops = await getKnowledgeOps();
-    const config: {
-      format?: string;
-      source?: string;
-      model?: string;
-      contextWindow?: number;
-    } = {};
-    if (options?.format) config.format = options.format;
-    if (options?.source) config.source = options.source;
-    if (options?.model) config.model = options.model;
-    if (options?.contextWindow) config.contextWindow = options.contextWindow;
-
-    const result = await ingestConversationFn(text, ops, config);
+    const result = await ingestConversationFn(text, ops, options);
 
     return {
-      ingested: true,
+      ingested: true, unknownTimeTurns: result.unknownTimeTurns, outcomes: result.outcomes,
       totalEpisodes: result.totalEpisodes,
       episodesWithEntities: result.episodesWithEntities,
       entities: result.entities,
@@ -372,38 +360,34 @@ class KnowledgeServiceImpl {
    * Reconstruct knowledge state at a specific point in time.
    * Returns only facts that were valid at the given timestamp.
    */
-  async queryAtPointInTime(timestamp: number): Promise<TemporalQueryResult[]> {
+  async queryAtPointInTime(timestamp: number, filter?: RelationshipFilter): Promise<TemporalQueryResult[]> {
     const ops = await getKnowledgeOps();
-    return ops.queryAtPointInTime(timestamp);
+    return ops.queryAtPointInTime(timestamp, filter);
   }
 
   /**
    * Find facts established or superseded within a time range.
    * Returns both new facts and what they replaced.
    */
-  async queryChangesInRange(from: number, to: number): Promise<TemporalChangeResult[]> {
+  async queryChangesInRange(from: number, to: number, filter?: RelationshipFilter): Promise<TemporalChangeResult[]> {
     const ops = await getKnowledgeOps();
-    return ops.queryChangesInRange(from, to);
+    return ops.queryChangesInRange(from, to, filter);
   }
 
   /**
    * Get full chronological history of an entity's relationships.
    * Includes both active and superseded facts.
    */
-  async getEntityTimeline(entityText: string, entityType?: string): Promise<TimelineEntry[]> {
+  async getEntityTimeline(entityText: string, entityType?: string, filter?: RelationshipFilter): Promise<TimelineEntry[]> {
     const ops = await getKnowledgeOps();
-    return ops.getEntityTimeline(entityText, entityType);
+    return ops.getEntityTimeline(entityText, entityType, filter);
   }
 
   /**
    * Search entities by relevance score and last access time.
    * Surfaces "hot" vs "cold" knowledge.
    */
-  async searchByRelevance(opts?: {
-    minRelevance?: number;
-    since?: number;
-    limit?: number;
-  }): Promise<EntitySearchResult[]> {
+  async searchByRelevance(opts?: EntityFilter): Promise<EntitySearchResult[]> {
     const ops = await getKnowledgeOps();
     return ops.searchByRelevance(opts ?? {});
   }
@@ -412,9 +396,9 @@ class KnowledgeServiceImpl {
    * Get entities mentioned by a specific speaker.
    * Follows SAID relationships created during conversation ingestion.
    */
-  async queryBySpeaker(speakerText: string, limit?: number): Promise<EntitySearchResult[]> {
+  async queryBySpeaker(speakerText: string, limit?: number, filter?: RelationshipFilter): ReturnType<KnowledgeOperations['getEntitiesBySpeaker']> {
     const ops = await getKnowledgeOps();
-    return ops.getEntitiesBySpeaker(speakerText, limit);
+    return ops.getEntitiesBySpeaker(speakerText, limit, filter);
   }
 
   /**

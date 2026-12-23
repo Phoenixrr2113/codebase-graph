@@ -3,7 +3,7 @@
  * @module services/helpers
  */
 
-import type { CypherDialect } from '@codegraph/graph';
+import { deriveEntityId, type CypherDialect } from '@codegraph/graph';
 import type { NodeLabel } from '@codegraph/types';
 import { SYMBOL_LABELS, resolveNodeLabel } from '@codegraph/types';
 
@@ -74,8 +74,8 @@ function numberProp(props: Record<string, unknown>, key: string): number | undef
  *     is filePath plus startLine. CodeBlocks have no `name` property.
  *   - Link: MERGE (l:Link {filePath, line, target}), so the identity is
  *     filePath plus line plus target. Links have no `name` property.
- *   - Entity: MERGE (n:Entity {text, type}), so the identity is text plus
- *     type. Entity is not a NodeLabel value (it is a knowledge-graph label,
+ *   - Entity: use the stored id or derive one from scope, text and type.
+ *     Entity is not a NodeLabel value (it is a knowledge-graph label,
  *     not a code-graph one), but a real Entity node reaches this function
  *     today through graph-data-service.ts's getNeighborsImpl, which builds
  *     `nodeLabel` straight from the database's own `labels(neighbor)[0]`
@@ -142,10 +142,12 @@ export function generateNodeId(label: NodeLabel | 'Entity', props: Record<string
     }
 
     case 'Entity': {
+      const id = stringProp(props, 'id');
+      if (id) return id;
       const text = stringProp(props, 'text');
       const type = stringProp(props, 'type');
       return text !== undefined && type !== undefined
-        ? `Entity:${type}:${text}`
+        ? deriveEntityId(text,type,stringProp(props, 'scope'))
         : 'Entity:unknown';
     }
 

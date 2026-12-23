@@ -10,7 +10,7 @@
 
 import { createLogger, traced } from '@codegraph/logger';
 import type { GraphClient } from '@codegraph/graph';
-import { createOperations } from '@codegraph/graph';
+import { activeFact, createOperations } from '@codegraph/graph';
 import {
   generateEmbedding,
   isEmbeddingAvailable,
@@ -39,6 +39,10 @@ export interface EnrichedV2Result {
 }
 
 export interface LinkedKnowledgeEntry {
+  id?: string;
+  project?: string;
+  origin?: string;
+  verification?: string;
   entityText: string;
   entityType: string;
   confidence: number;
@@ -89,6 +93,7 @@ export interface EnrichedV2Hit {
 }
 
 export interface EnrichedV2Options {
+  project?: string | undefined;
   limit?: number;
   /** Single path prefix to scope results to */
   scope?: string;
@@ -421,38 +426,6 @@ export function isTestPath(filePath: string): boolean {
   );
 }
 
-/**
- * Check if a file path matches a single scope prefix.
- * Handles both absolute paths (/Users/.../apps/web) and
- * relative paths (apps/web) by using suffix matching with
- * path separator awareness for relative scopes.
- */
-function pathMatchesPrefix(filePath: string, prefix: string): boolean {
-  if (prefix.startsWith('/')) {
-    return filePath.startsWith(prefix);
-  }
-  // Relative scope: match against any path segment boundary
-  // e.g. scope "apps/web" matches "/Users/.../apps/web/components/foo.tsx"
-  return filePath.includes(`/${prefix}/`) || filePath.includes(`/${prefix}`);
-}
-
-/**
- * Check if a file path matches the scope filter.
- * Returns true if the path should be INCLUDED.
- */
-function matchesScope(
-  filePath: string | undefined,
-  scope: string | undefined,
-  scopePaths: string[] | undefined,
-): boolean {
-  if (!filePath) return true; // No path to filter on — include
-  if (scope) return pathMatchesPrefix(filePath, scope);
-  if (scopePaths && scopePaths.length > 0) {
-    return scopePaths.some(sp => pathMatchesPrefix(filePath, sp));
-  }
-  return true; // No scope — include all
-}
-
 async function retrieveCandidates(
   client: GraphClient,
   query: string,
@@ -481,8 +454,9 @@ async function retrieveCandidates(
   // cross-encoder once it sees the candidate.
   const perTypeLimit = Math.max(40, Math.ceil(limit * 10 / labels.length));
 
+  const paths = scope ? [scope] : scopePaths;
   const allResults = await Promise.all(
-    labels.map(nt => ops.searchByVector(nt as any, queryEmbedding, perTypeLimit)),
+    labels.map(nt => ops.searchByVector(nt as Parameters<typeof ops.searchByVector>[0], queryEmbedding, perTypeLimit, paths)),
   );
 
   const candidates: Candidate[] = [];
@@ -490,8 +464,6 @@ async function retrieveCandidates(
 
   for (const results of allResults) {
     for (const r of results) {
-      if (!matchesScope(r.filePath, scope, scopePaths)) continue;
-
       if (seen.has(r.id)) continue;
       seen.add(r.id);
 
@@ -520,11 +492,11 @@ async function retrieveCandidates(
 
 /**
  * Batch lookup: find knowledge entities linked to code nodes via ABOUT edges (reverse direction).
- * Returns a map of code node name → linked knowledge entities.
+ * Returns a map of code node id → linked knowledge entities.
  */
 async function getLinkedKnowledge(
   client: GraphClient,
-  ids: string[],
+  ids: string[], project?: string,
 ): Promise<Map<string, LinkedKnowledgeEntry[]>> {
   const result = new Map<string, LinkedKnowledgeEntry[]>();
   if (ids.length === 0) return result;
@@ -533,6 +505,7 @@ async function getLinkedKnowledge(
     // Reverse ABOUT: (Entity)-[ABOUT]->(CodeNode) — find entities pointing at these code nodes
     const rows = await client.roQuery<{
       targetId: string;
+      id: string; project: string; origin: string; verification: string;
       entityText: string;
       entityType: string;
       confidence: number;
@@ -540,18 +513,20 @@ async function getLinkedKnowledge(
     }>(
       `UNWIND $ids AS targetId
        MATCH (e:Entity)-[r:ABOUT]->(t)
-       WHERE t.id = targetId
-       OPTIONAL MATCH (e)-[rel:RELATES_TO]-()
-       WHERE rel.invalid_at IS NULL
-       RETURN targetId, e.text AS entityText, e.type AS entityType,
+       WHERE t.id = targetId AND ($project IS NULL OR coalesce(e.scope,-1) IN [-1,$project])
+       OPTIONAL MATCH (e)-[rel:RELATES_TO]-(other)
+       WHERE ${activeFact('rel')} AND ($project IS NULL OR coalesce(other.scope,-1) IN [-1,$project])
+       RETURN targetId, e.id AS id, CASE WHEN coalesce(e.scope,-1)=-1 THEN '' ELSE e.scope END AS project,
+              coalesce(rel.verification,'unknown') AS verification, coalesce(rel.origin,'unknown') AS origin, e.text AS entityText, e.type AS entityType,
               r.confidence AS confidence, rel.fact AS fact
        LIMIT 100`,
-      { params: { ids }, timeout: ENRICHMENT_TIMEOUT_MS },
+      { params: { ids, now: Date.now(), project: project ?? null }, timeout: ENRICHMENT_TIMEOUT_MS },
     );
 
     for (const row of rows.data) {
       const existing = result.get(row.targetId) ?? [];
       existing.push({
+        id: row.id, project: row.project, verification: row.verification, origin: row.origin,
         entityText: row.entityText,
         entityType: row.entityType,
         confidence: row.confidence,
@@ -751,12 +726,18 @@ async function enrichedSearchV2Impl(
   if (options.limit !== undefined) cacheKeyParts.limit = options.limit;
   if (options.skipReranker !== undefined) cacheKeyParts.skipReranker = options.skipReranker;
   const cacheKey = searchCacheKey(cacheKeyParts) +
-    (options.scopePaths ? '\x00' + JSON.stringify(options.scopePaths) : '');
+    JSON.stringify([options.project]) + (options.scopePaths ? '\x00' + JSON.stringify(options.scopePaths) : '');
 
+  // The cached code ranking can outlive a validity boundary or a knowledge write.
+  const withCurrentKnowledge = async (result: EnrichedV2Result): Promise<EnrichedV2Result> => {
+    const links = await getLinkedKnowledge(client, result.hits.map(hit => hit.id), options.project);
+    return { ...result, hits: result.hits.map(hit => links.has(hit.id)
+      ? { ...hit, linkedKnowledge: links.get(hit.id)! } : hit) };
+  };
   const cached = searchCache.get(cacheKey);
   if (cached) {
     logger.debug(`Cache hit for query "${query.slice(0, 60)}"`);
-    return cached;
+    return withCurrentKnowledge(cached);
   }
 
   // Check if any nodes have embeddings yet (fresh query, not cached)
@@ -893,9 +874,6 @@ async function enrichedSearchV2Impl(
     for (const [k, v] of extra) enrichments.set(k, v);
   }
 
-  // Enrich with linked knowledge (ABOUT edges: knowledge → code)
-  const knowledgeLinks = await getLinkedKnowledge(client, topHits.map(hit => hit.id));
-
   // Drawer-grep: fetch ±1 sibling symbols per hit, batched by unique filePath
   const siblingMap = await fetchSiblingsForHits(client, topHits);
 
@@ -940,8 +918,6 @@ async function enrichedSearchV2Impl(
           ...(graphData.lastModified && { lastModified: graphData.lastModified }),
           ...(graphData.commitCount > 0 && { commitCount: graphData.commitCount }),
         }),
-        // Knowledge graph enrichment (ABOUT edges)
-        ...(knowledgeLinks.has(c.id) ? { linkedKnowledge: knowledgeLinks.get(c.id)! } : {}),
         // Drawer-grep: ±1 sibling symbols in the same file
         ...((): { siblings?: SiblingSymbol[] } => {
           const sibs = siblingMap.get(c.id);
@@ -958,7 +934,7 @@ async function enrichedSearchV2Impl(
   };
 
   searchCache.set(cacheKey, result);
-  return result;
+  return withCurrentKnowledge(result);
 }
 
 export const enrichedSearchV2 = traced('enrichedSearchV2', enrichedSearchV2Impl);

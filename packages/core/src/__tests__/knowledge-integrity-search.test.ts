@@ -48,3 +48,39 @@ it('keeps code reached through ABOUT within the selected code paths', async () =
   const result = await unifiedSearch('item', db, { ...scope, searchScope: 'all' });
   expect(result.results.filter(r => r.source === 'code').map(r => r.name)).toEqual(['east']);
 });
+
+it('keeps project ids distinct even with a shared document source in combined search', async () => {
+  const ops = createKnowledgeOperations(db);
+  for (const project of ['east', 'west']) {
+    await ops.createEntity({ text: 'Window', type: 'Decision', project, id: project + '-plan',
+      sampleId: 'notes', embedding: [1, 0, 0] });
+  }
+  const all = await unifiedSearch('item', db, { ...scope, searchScope: 'all' });
+  expect(all.results.filter(r => r.name === 'Window').map(r => r.id).sort()).toEqual(['east-plan', 'west-plan']);
+  const east = await unifiedSearch('item', db, { ...scope, searchScope: 'all', project: 'east' });
+  expect(east.results.filter(r => r.name === 'Window')).toMatchObject([{ id: 'east-plan', project: 'east' }]);
+  expect(east.results.some(r => r.name === 'Choice')).toBe(true);
+});
+
+it('rechecks linked facts even when the code ranking is cached', async () => {
+  const ops = createKnowledgeOperations(db);
+  await ops.createEntity({ text: 'Quartz', type: 'Tool' });
+  await ops.createRelationship({ headText: 'Choice', headType: 'Decision', tailText: 'Quartz', tailType: 'Tool',
+    type: 'USES', fact: 'current' });
+  const read = async () => (await unifiedSearch('freshness', db, { searchScope: 'code', skipReranker: true }))
+    .results.find(hit => hit.name === 'west')?.properties?.linkedKnowledge;
+  expect(await read()).toMatchObject([{ fact: 'current' }]);
+  await db.query("MATCH ()-[r:RELATES_TO]->() SET r.forget_after=1");
+  expect(await read()).toMatchObject([{ entityText: 'Choice' }]);
+  expect(await read()).not.toMatchObject([{ fact: 'current' }]);
+});
+
+it('filters paths before the vector pool fills, including a neighboring prefix and a relative path', async () => {
+  await db.query(`UNWIND range(1,80) AS i CREATE (f:Function {id:'peer'+toString(i), name:'peer', filePath:'/east-copy/a.ts'})
+    SET f.embedding=vecf32([1,0,0])`);
+  await db.query("MATCH (f:Function {id:'east'}) SET f.embedding=vecf32([0,1,0])");
+  for (const path of ['/east','east']) {
+    const hits = await unifiedSearch('boundaries', db, { scope: path, searchScope: 'code', limit: 1, skipReranker: true });
+    expect(hits.results.map(hit => hit.name)).toEqual(['east']);
+  }
+});
