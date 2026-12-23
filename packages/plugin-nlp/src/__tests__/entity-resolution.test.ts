@@ -502,7 +502,7 @@ describe('Entity Resolution - merge accounting for no-op merges', () => {
     expect(result.merged).toBe(1);
     expect(result.kept).toBe(3);
     expect(result.merges).toEqual([
-      { canonical: 'Acme Corp', duplicate: 'acme corp', tier: 1 },
+      { canonical: 'Acme Corp', duplicate: 'acme corp', tier: 1, project: '', canonicalId: 'Organization:Acme Corp', duplicateId: 'Organization:acme corp' },
     ]);
   });
 });

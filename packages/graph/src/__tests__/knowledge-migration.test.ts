@@ -44,6 +44,7 @@ it('keeps the old uniqueness guarantee if two legacy keys share one id', async (
 });
 
 it('K15 accepts a finished concurrent migration after losing the drop race',async()=>{
+  await db?.close();
   db=await createClient({driver:'falkordblite',databasePath:process.cwd()+'/race'});
   await db.query('CREATE INDEX FOR (e:Entity) ON (e.text,e.type)');
   await db.graph!.constraintCreate(ConstraintType.UNIQUE,EntityType.NODE,'Entity','text','type');

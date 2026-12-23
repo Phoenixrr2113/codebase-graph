@@ -57,6 +57,7 @@ export interface BridgeLinkResult {
     entityType: string;
     targetLabel: string;
     targetValue: string;
+    targetId?: string;
     confidence: number;
   }>;
 }
@@ -434,6 +435,7 @@ export interface EmbeddingLinkResult {
     entityType: string;
     targetLabel: string;
     targetValue: string;
+    targetId?: string;
     confidence: number;
   }>;
 }
@@ -616,7 +618,7 @@ export async function linkByEmbedding(
               entityText: entity.text,
               entityType: entity.type,
               targetLabel: bestMatch.nodeType,
-              project: entity.project, targetValue: bestMatch.id,
+              project: entity.project, targetValue: bestMatch.name, targetId: bestMatch.id,
               confidence: bestMatch.similarity,
             });
             logger.debug(

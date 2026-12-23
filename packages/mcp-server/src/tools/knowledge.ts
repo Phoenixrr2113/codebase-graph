@@ -1,4 +1,3 @@
-import { knowledgeTime } from '@codegraph/types';
 /**
  * Knowledge Graph MCP Tools
  *
@@ -13,7 +12,7 @@ import { knowledgeTime } from '@codegraph/types';
  * - get_knowledge_stats: Memory statistics (counts, relevance, age)
  */
 
-import { knowledgeService, getKnowledgeOps } from '@codegraph/core';
+import { knowledgeTime, knowledgeService, getKnowledgeOps } from '@codegraph/core';
 import { generateEmbedding, isEmbeddingAvailable } from '@codegraph/plugin-nlp';
 import { createLogger, toErrorMessage } from '@codegraph/logger';
 import type { ToolDefinition } from './router';

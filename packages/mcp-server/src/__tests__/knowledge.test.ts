@@ -91,6 +91,7 @@ describe('store_relationship', () => {
   });
 
   it('stores a relationship with a fact', async () => {
+    expect(await handleToolCall('store_entity', {text:'Use Kuzu',type:'Decision'})).toMatchObject({stored:true});
     const result = (await handleToolCall('store_relationship', {
       headText: 'TestPerson',
       headType: 'Person',
@@ -105,16 +106,15 @@ describe('store_relationship', () => {
     expect(result.type).toBe('DECIDED');
   });
 
-  it('auto-creates entities that do not exist', async () => {
-    const result = (await handleToolCall('store_relationship', {
-      headText: 'AutoHead',
-      headType: 'Concept',
-      tailText: 'AutoTail',
-      tailType: 'Concept',
-      type: 'RELATED_TO',
-    })) as Record<string, unknown>;
-
-    assertNoError(result, 'store_relationship auto-create');
+  it('requires both endpoints before storing a relationship', async () => {
+    const edge = { headText:'AutoHead',headType:'Concept',tailText:'AutoTail',tailType:'Concept',type:'RELATED_TO' };
+    expect(await handleToolCall('store_relationship',edge)).toMatchObject({error:expect.stringContaining('endpoint')});
+    for (const text of [edge.headText,edge.tailText]) {
+      expect(await handleToolCall('query_knowledge',{textContains:text})).toMatchObject({count:0});
+      expect(await handleToolCall('store_entity',{text,type:'Concept'})).toMatchObject({stored:true});
+    }
+    const result = await handleToolCall('store_relationship',edge) as Record<string,unknown>;
+    assertNoError(result,'store_relationship after creating both endpoints');
     expect(result.stored).toBe(true);
   });
 });
@@ -192,9 +192,6 @@ describe('recall', () => {
   });
 
   it('accepts relationType parameter without error', async () => {
-    // Note: getRelationships currently prioritizes entityText filter over relationType.
-    // When both are passed, only entityText is used. This is a known API limitation.
-    // This test verifies the handler doesn't error when relationType is passed.
     const result = (await handleToolCall('recall', {
       text: 'TestPerson',
       type: 'Person',
@@ -203,7 +200,7 @@ describe('recall', () => {
 
     assertNoError(result, 'recall with relationType');
     expect(result.entity).toBe('TestPerson');
-    // Should return relationships (entityText filter is active)
+    expect(result.relationships).toMatchObject([{type:"DECIDED"}]);
     expect(result.relationshipCount).toBeGreaterThan(0);
   });
 

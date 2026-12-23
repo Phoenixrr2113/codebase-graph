@@ -271,3 +271,4 @@ export {
   findNodesOfType,
   generateEntityId,
 } from '@codegraph/plugin-typescript';
+export { knowledgeTime } from '@codegraph/types';

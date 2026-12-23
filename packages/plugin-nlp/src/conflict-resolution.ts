@@ -203,7 +203,7 @@ export async function checkAndResolveConflicts(
     const reverse = r.tailText === newRel.headText && r.tailType === newRel.headType
       && r.headText === newRel.tailText && r.headType === newRel.tailType
       && (r.tailProject ?? '') === (newRel.headProject ?? '') && (r.headProject ?? '') === (newRel.tailProject ?? '');
-    return (direct && r.relationType !== newRel.type) || reverse;
+    return (direct && (r.relationType !== newRel.type || (newRel.fact !== undefined && newRel.fact !== r.fact))) || reverse;
   }).slice(0, maxCandidates);
 
   if (uniqueCandidates.length === 0) {
