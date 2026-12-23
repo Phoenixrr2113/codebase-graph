@@ -1218,7 +1218,7 @@ export async function indexSingleFile(
   projectRoot?: string,
   client?: GraphClient,
   embeddingConfig?: EmbeddingConfig | false,
-  options?: { deferEmbeddings?: boolean },
+  options?: { deferEmbeddings?: boolean; force?: boolean },
 ): Promise<{ success: boolean; entities: number; edges: number; embedded?: number; error?: string }> {
   try {
     const graphClient = client ?? await getGraphClient();
@@ -1259,7 +1259,7 @@ export async function indexSingleFile(
        WHERE $root IS NULL OR p.rootPath=$root RETURN p.id AS id, f.hash AS hash, p.restoringLinks AS restoring`,
       { params: { filePath, root: projectRoot ?? null } },
     )).data[0];
-    if (owner && owner.hash === fileEntity.hash && !owner.restoring) return { success: true, entities: 0, edges: 0 };
+    if (!options?.force && owner && owner.hash === fileEntity.hash && !owner.restoring) return { success: true, entities: 0, edges: 0 };
     const syntaxTree = await parseFile(filePath);
     const extracted = extractEntitiesForFile(syntaxTree.rootNode, filePath);
     // No barrelIndex here (accepted limitation, not a bug): resolving a

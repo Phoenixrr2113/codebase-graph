@@ -156,7 +156,7 @@ export async function triggerReindex(input: ReindexInput): Promise<ReindexOutput
       if (scopeStat.isFile()) {
         // Single file reindex
         logger.info(`Re-indexing single file: ${input.scope}`);
-        const result = await indexSingleFile(input.scope);
+        const result = await indexSingleFile(input.scope, undefined, undefined, undefined, { force: input.mode === 'full' });
 
         return {
           success: result.success,
