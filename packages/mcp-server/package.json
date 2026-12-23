@@ -1,6 +1,6 @@
 {
   "name": "@codegraph/mcp-server",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "description": "MCP Server for CodeGraph - enables AI assistants to query code knowledge graph",
   "type": "module",

@@ -2,7 +2,7 @@
 
 import { spawn } from 'node:child_process';
 import { realpathSync } from 'node:fs';
-import { readdir, writeFile } from 'node:fs/promises';
+import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -330,6 +330,12 @@ async function runBasic(environment, expectsEmbeddedServer) {
     stepReply = serverVersion;
     requireCondition(serverVersion?.name === 'codegraph-mcp-server', 'MCP initialize returned the wrong server identity');
     pass('MCP initialize succeeds over installed binary stdio');
+    const manifest = JSON.parse(await readFile(join(packageDirectory, 'package.json'), 'utf8'));
+    requireCondition(
+      typeof manifest.version === 'string' && serverVersion.version === manifest.version,
+      `MCP server reported ${serverVersion.version}, expected ${manifest.version}`,
+    );
+    pass(`MCP server reports installed package version ${manifest.version}`);
 
     const tools = (await mcp.client.listTools()).tools.map((tool) => tool.name).sort();
     stepReply = tools;

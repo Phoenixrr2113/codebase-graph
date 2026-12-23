@@ -1,6 +1,6 @@
 {
   "name": "@codegraph/plugin-markdown",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Markdown document plugin for CodeGraph - treats documents AS the graph",
   "type": "module",
   "main": "./dist/index.js",

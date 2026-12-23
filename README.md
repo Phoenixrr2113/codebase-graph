@@ -1,6 +1,23 @@
 # ![Pin and thread](apps/web/public/icon.svg) Red Pushpin (formerly CodeGraph)
 
-**Already installed?** Keep `@agntk/codegraph-mcp`, both commands (`codegraph-mcp` and `codegraph-dashboard`), your MCP configuration, `CODEGRAPH_*` settings and `.codegraph` data. The repository stays at `Phoenixrr2113/codebase-graph`. The rename alone requires no reinstall. For embedded upgrades from 0.1.0, follow the storage warning below.
+> **Upgrade warning.** Red Pushpin 0.2.0 requires Node.js 22 or newer. It cannot open embedded databases saved by 0.1.0. Stop every process using the database and copy the old database folder. Set `CODEGRAPH_DB_PATH` to a new, empty folder, start 0.2.0 and run a full reindex of your code. Reindexing only restores code. Add saved facts, decisions and documents again from their original sources.
+
+## What's new in 0.2.0
+
+- Keep facts about the same name separate across projects, or share them.
+- See who mentioned a topic and which conversation turn supports a fact.
+- Correct a fact without losing earlier versions or their sources.
+- Find relationships in either direction and see what was true on a given date.
+- Link decisions to files or symbols. Reindexing retries links it could not resolve.
+- Page through short replies and request the full evidence when you need it.
+
+## Known limits
+
+- Conversation import can report success even if every turn failed. Check the individual turn results.
+- Offline knowledge search can return no results without explaining why.
+- Some PDFs cannot be read. For scanned pages, extract the text first.
+
+The name changed from CodeGraph to Red Pushpin. Keep your MCP configuration and the existing `codegraph-mcp` and `codegraph-dashboard` commands.
 
 [![CI](https://github.com/Phoenixrr2113/codebase-graph/actions/workflows/ci.yml/badge.svg)](https://github.com/Phoenixrr2113/codebase-graph/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/Phoenixrr2113/codebase-graph/actions/workflows/codeql.yml/badge.svg)](https://github.com/Phoenixrr2113/codebase-graph/actions/workflows/codeql.yml)
@@ -22,7 +39,7 @@ Red Pushpin turns source code and project knowledge into a searchable graph for 
 - [Security policy](SECURITY.md)
 - [MIT license](LICENSE)
 
-The public npm package is `@agntk/codegraph-mcp`. Version `0.1.0` provides the `codegraph-mcp` and `codegraph-dashboard` bins.
+The public npm package is `@agntk/codegraph-mcp`. Version `0.2.0` provides the `codegraph-mcp` and `codegraph-dashboard` bins.
 
 ## What it does
 
@@ -66,7 +83,7 @@ Add this server configuration to an MCP client:
   "mcpServers": {
     "codegraph": {
       "command": "npx",
-      "args": ["-y", "@agntk/codegraph-mcp"]
+      "args": ["-y", "@agntk/codegraph-mcp@0.2.0"]
     }
   }
 }
@@ -95,7 +112,7 @@ Configuration saves the project but does not index it. The full reindex parses s
 Start the dashboard directly from the package:
 
 ```bash
-npx -y -p @agntk/codegraph-mcp codegraph-dashboard
+npx -y -p @agntk/codegraph-mcp@0.2.0 codegraph-dashboard
 ```
 
 Open the URL printed by the process. A fresh database opens on the setup flow. Confirm storage and embeddings, choose Browse to select a folder, then select Index project. The page shows model download and indexing progress, finishes remaining embeddings automatically, and reports file, symbol, edge, and embedding counts before opening the graph explorer.
@@ -103,8 +120,6 @@ Open the URL printed by the process. A fresh database opens on the setup flow. C
 The dashboard and MCP server are separate entry points. They can run at the same time against the same data path.
 
 ## Platform and storage
-
-> **Upgrading from 0.1.0?** Graphs saved by 0.1.0 do not open in this version. The embedded database engine changed from Redis to Valkey, and Node.js 22 or newer is now required. Before upgrading, stop all Red Pushpin processes and copy the database folder. Then set `CODEGRAPH_DB_PATH` to a new empty folder and run a full reindex. Reindexing rebuilds the code graph. It does not bring back facts, decisions or documents you stored, so add those again. Keep the copy if you may return to 0.1.0.
 
 | Platform | Default driver | Prerequisites | Configuration |
 | --- | --- | --- | --- |
@@ -236,4 +251,4 @@ The marketing site lives in [`apps/web`](apps/web/), and the reproducible search
 
 ## License
 
-Red Pushpin is available under the [MIT License](LICENSE).
+Red Pushpin is licensed under the [MIT License](LICENSE). The embedded database is FalkorDB. It is not included in this package. It installs separately from FalkorDB’s own npm packages under their terms. FalkorDB publishes the database under [SSPL v1](https://github.com/FalkorDB/FalkorDB/blob/master/LICENSE.txt).

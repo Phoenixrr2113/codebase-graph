@@ -39,7 +39,7 @@ const requiredClaims = [
   'Load next',
   '59% smaller',
   '25 installed-package assertions',
-  '@agntk/codegraph-mcp@0.1.0',
+  '@agntk/codegraph-mcp@0.2.0',
   'npx -y @agntk/codegraph-mcp',
   'npx -y -p @agntk/codegraph-mcp codegraph-dashboard',
 ]

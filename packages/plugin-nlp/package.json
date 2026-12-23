@@ -1,6 +1,6 @@
 {
   "name": "@codegraph/plugin-nlp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "type": "module",
   "description": "Natural language processing for entity/relationship extraction",

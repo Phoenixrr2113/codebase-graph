@@ -88,8 +88,8 @@ export function HeroSection() {
 
         <aside className="mt-12 grid gap-4 border-y border-border py-6 text-sm leading-6 wrap-anywhere md:grid-cols-[4fr_5fr] md:gap-9" aria-label="Package publication status">
           <div>
-            <p className="font-mono font-bold text-accent">Available on npm</p>
-            <p><code>@agntk/codegraph-mcp@0.1.0</code></p>
+            <p className="font-mono font-bold text-accent">npm package</p>
+            <p><code>@agntk/codegraph-mcp@0.2.0</code></p>
             <p className="text-muted-foreground">5 tool groups, 25 actions, 768 local embedding dimensions.</p>
           </div>
           <dl className="grid content-center gap-y-2 sm:grid-cols-[7rem_1fr]">
