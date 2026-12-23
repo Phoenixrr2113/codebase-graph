@@ -39,4 +39,4 @@ LLM-backed extraction requires a configured LLM provider. Embedding generation d
 
 ## Knowledge and indexing
 
-Pass `project` and `source` through extraction and resolution. Matching stays within a project and honors the source filter. Structured turns keep their ID and optional original time. Unknown times remain unknown. SAID records a mention only. Extracted claims start unverified independently of confidence. Verification needs an explicit evidence reference. Bridge linking refuses ambiguous names and prefers symbol IDs or file paths.
+Pass `project` and `source` through extraction and resolution. Project-scoped resolution leaves shared entities alone. Matching stays within a project and honors the source filter. Structured turns keep their ID and optional original time. Unknown times remain unknown. SAID records a mention only. Extracted claims start unverified independently of confidence. Verification needs an explicit evidence reference. Bridge linking refuses ambiguous names and prefers symbol IDs or file paths.

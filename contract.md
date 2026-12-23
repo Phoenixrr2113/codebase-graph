@@ -23,3 +23,5 @@ CI runs on pushes and pull requests as configured in the workflows. This reposit
 ## Knowledge integrity
 
 Keep shared knowledge available across projects. Project filters narrow reads and provide no access control. Preserve IDs, assertion history, turn evidence and verification separately from confidence. Refuse ambiguous writes and report per-row failures. Rebuild code links by stable identity and report unresolved targets. Attribute Git introductions only from declaration evidence. Test on disposable storage, including old keys, concurrent facts and interrupted rebuilds.
+
+Use one transition for each pair and relationship type. Commit the result atomically. Reject empty periods and impossible dates. Undated facts take effect at recording. Explicit ends leave gaps. Corrections withdraw errors from answers. Preserve provenance through alias merges. Scope resolution to the selected project alone. Preserve both directions of unresolved code links through refresh. Checkpoint Git only after successful writes.
