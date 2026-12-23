@@ -58,6 +58,7 @@ const dependencyManifests = {
   },
   '@codegraph/graph': {
     name: '@codegraph/graph',
+    dependencies: { falkordb: '6.9.2' },
     devDependencies: { falkordblite: '^1.0.0' },
   },
 };
@@ -99,10 +100,22 @@ describe('createPublishedManifest', () => {
       'tree-sitter-php': '^0.23.12',
     });
     expect(manifest.optionalDependencies).toEqual({
+      falkordb: '6.9.2',
       falkordblite: '^1.0.0',
       'tree-sitter-bash': '^0.23.3',
     });
     expect(JSON.stringify(manifest)).not.toContain('workspace:');
+  });
+
+  it('rejects a floating client version for embedded storage', () => {
+    const graph = dependencyManifests['@codegraph/graph'];
+    expect(() => createPublishedManifest({
+      packageManifest,
+      dependencyManifests: {
+        ...dependencyManifests,
+        '@codegraph/graph': { ...graph, dependencies: { falkordb: '^6.9.2' } },
+      },
+    })).toThrow('exact falkordb');
   });
 
   it('names a missing dependency in validation errors', () => {

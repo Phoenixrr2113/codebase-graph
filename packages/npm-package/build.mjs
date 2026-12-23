@@ -77,7 +77,8 @@ const dependencyManifests = Object.fromEntries(
 const publishedManifest = createPublishedManifest({ packageManifest, dependencyManifests });
 const externalPackages = [
   ...Object.keys(publishedManifest.dependencies),
-  ...Object.keys(publishedManifest.optionalDependencies),
+  // Keep the external driver bundled even when npm omits embedded storage.
+  ...Object.keys(publishedManifest.optionalDependencies).filter((name) => name !== 'falkordb'),
 ];
 
 rmSync(outputDirectory, { recursive: true, force: true });

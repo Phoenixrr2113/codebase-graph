@@ -4,12 +4,6 @@ settings:
   autoInstallPeers: true
   excludeLinksFromLockfile: false
 
-catalogs:
-  default:
-    falkordb:
-      specifier: ^6.9.3
-      version: 6.9.3
-
 overrides:
   browserslist@<4.28.7: 4.30.0
   cheerio>parse5: 8.1.1
@@ -533,12 +527,12 @@ importers:
         specifier: workspace:*
         version: link:../types
       falkordb:
-        specifier: 'catalog:'
-        version: 6.9.3(@opentelemetry/api@1.9.1)
+        specifier: 6.9.2
+        version: 6.9.2(@opentelemetry/api@1.9.1)
     devDependencies:
       falkordblite:
         specifier: ^1.0.0
-        version: 1.0.0(falkordb@6.9.3(@opentelemetry/api@1.9.1))
+        version: 1.0.0(falkordb@6.9.2(@opentelemetry/api@1.9.1))
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
@@ -4424,10 +4418,9 @@ packages:
     resolution: {integrity: sha512-hMQ4CX1p1izmuLYyZqLMO/qGNw10wSv9QDCPfzXfyFrOaCSSoRfqE1Kf1s5an66J5JZC62NewG+mK49jOCtQew==}
     engines: {node: '>=4'}
 
-  falkordb@6.9.3:
-    resolution: {integrity: sha512-DBaw1YK4MhWOdSaQ/0kUMFLq4DptZaAUnWxGeU5k0UNee804qllZkmwEY+elbiwdKiCRTdRUeV2XcCfI2Is48g==}
+  falkordb@6.9.2:
+    resolution: {integrity: sha512-83WGN6KX85Ga/KmHyTyQmjZCda0GXvRI19Ah0PFhNy8wHbiCpOVDsV3K3rOgLmiP7/3n1bCdkYBnViJPvhgKdw==}
     engines: {node: '>=22'}
-    deprecated: this package has been deprecated
 
   falkordblite@1.0.0:
     resolution: {integrity: sha512-UgRSi6WhY8qBYVEE2Gi87vRB7AoBIls366Z8ZlVnOf++/Cz4EKaAZ1sjEMyTQmGoarwpB2ftIyosdpJvM1qKgQ==}
@@ -10198,7 +10191,7 @@ snapshots:
       iconv-lite: 0.4.24
       tmp: 0.0.33
 
-  falkordb@6.9.3(@opentelemetry/api@1.9.1):
+  falkordb@6.9.2(@opentelemetry/api@1.9.1):
     dependencies:
       '@js-temporal/polyfill': 0.5.1
       '@redis/client': 6.4.0(@opentelemetry/api@1.9.1)
@@ -10210,9 +10203,9 @@ snapshots:
       - '@node-rs/xxhash'
       - '@opentelemetry/api'
 
-  falkordblite@1.0.0(falkordb@6.9.3(@opentelemetry/api@1.9.1)):
+  falkordblite@1.0.0(falkordb@6.9.2(@opentelemetry/api@1.9.1)):
     dependencies:
-      falkordb: 6.9.3(@opentelemetry/api@1.9.1)
+      falkordb: 6.9.2(@opentelemetry/api@1.9.1)
     optionalDependencies:
       '@falkordblite/darwin-arm64': 9.2.2-falkordb.6.4.0-build.2
       '@falkordblite/linux-x64': 9.2.2-falkordb.6.4.0-build.2

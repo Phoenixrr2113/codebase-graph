@@ -11,7 +11,7 @@
  *  4. Closes cleanly (stops Valkey subprocess)
  */
 
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { createClient, type GraphClient } from '../client';
 import { createOperations, type GraphOperations } from '../operations';
 import { createKnowledgeOperations, type KnowledgeOperations } from '../knowledge-operations';
@@ -109,6 +109,21 @@ describeIfAvailable('FalkorDBLite Driver', () => {
     expect(client.graph).not.toBeNull();
     // FalkorDBLite reuses the falkorDialect (same engine)
     expect(client.dialect.driverType).toBe('falkordb');
+  });
+
+  it.each(['query', 'roQuery'] as const)('passes through the real %s metadata lines unchanged', async (method) => {
+    const graph = client.graph;
+    if (!graph) throw new Error('Expected an embedded graph');
+    const call = vi.spyOn(graph, method);
+    try {
+      const result = await client[method]('RETURN 42 AS value');
+      const reply = await call.mock.results[0]?.value;
+      expect(result.data).toEqual([{ value: 42 }]);
+      expect(reply.metadata).toContainEqual(expect.stringMatching(/^Query internal execution time:/));
+      expect(result.metadata).toEqual(reply.metadata);
+    } finally {
+      call.mockRestore();
+    }
   });
 
   it('preserves write counters and read timing in public query metadata', async () => {

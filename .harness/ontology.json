@@ -29,7 +29,7 @@
         "on": "2026-12-23",
         "by": "script",
         "sources": {
-          "contract.md": "21d5ef8ee054",
+          "contract.md": "cb496ca9f9a2",
           "README.md": "f8716d9b8bc6",
           "apps/web/app/layout.tsx": "048eeaaccfef",
           "apps/web/components/landing/hero-section.tsx": "c437014d6173",
@@ -59,7 +59,8 @@
         "packages/mcp-server/src/tools/reindex.ts",
         "packages/graph/src/drivers/falkordblite.ts",
         "packages/graph/src/drivers/embedded-owner-lease.ts",
-        "packages/graph/src/drivers/falkordb-shared.ts"
+        "packages/graph/src/drivers/falkordb-shared.ts",
+        "packages/graph/src/__tests__/falkordblite.test.ts"
       ],
       "relations": [
         {
@@ -73,8 +74,8 @@
         "by": "script",
         "sources": {
           "packages/npm-package/package.json": "661a0ddadbb8",
-          "packages/npm-package/lib/package-metadata.mjs": "694e7041b38c",
-          "packages/npm-package/build.mjs": "198b19377216",
+          "packages/npm-package/lib/package-metadata.mjs": "a44e4b7dc478",
+          "packages/npm-package/build.mjs": "0cde7aebc985",
           "packages/mcp-server/package.json": "dd13df08a75c",
           "packages/plugin-nlp/package.json": "8e500f83bf86",
           "packages/api/package.json": "51c3d0528497",
@@ -86,17 +87,18 @@
           "packages/mcp-server/src/tools/reindex.ts": "af1fc42ac103",
           "packages/graph/src/drivers/falkordblite.ts": "98e103689a9f",
           "packages/graph/src/drivers/embedded-owner-lease.ts": "61e14de8459a",
-          "packages/graph/src/drivers/falkordb-shared.ts": "d0967767fc4e"
+          "packages/graph/src/drivers/falkordb-shared.ts": "471633f7abb6",
+          "packages/graph/src/__tests__/falkordblite.test.ts": "c315c045cf58"
         },
         "meaning": "031bb2532656",
-        "structure": "f9827ba56aec"
+        "structure": "626afb763717"
       }
     },
     {
       "id": "dependencies",
       "term": "Workspace dependencies",
       "group": "Project",
-      "meaning": "The workspace catalog keeps the Node 22 FalkorDB client in the 6.x range required by FalkorDBLite. The provider selects the platform binaries and the lockfile records their versions. The npm bundle includes Cheerio with domutils 4.1.2 and a patch that restores the isTag export its selectors use.",
+      "meaning": "The graph package pins an exact FalkorDB 6.x client for Node 22. The published manifest uses that pin for FalkorDBLite so its query metadata matches the bundled external driver. The provider selects the platform binaries and the lockfile records their versions. The npm bundle includes Cheerio with domutils 4.1.2 and a patch that restores the isTag export its selectors use.",
       "setBy": [
         "package.json",
         "pnpm-lock.yaml",
@@ -123,7 +125,7 @@
         "by": "script",
         "sources": {
           "package.json": "dad8c7641d20",
-          "pnpm-lock.yaml": "82b222e1cb67",
+          "pnpm-lock.yaml": "a1636c0e96fb",
           "patches/domutils@4.1.2.patch": "674680f3a727",
           "apps/web/package.json": "7de597312caf",
           "packages/core/package.json": "aa9198130084",
@@ -132,11 +134,11 @@
           "packages/codegraph-tools/package.json": "88cbf5df1a5d",
           "packages/cli/package.json": "cfc2f23a1616",
           "benchmarks/cgbench-v1/package.json": "42a766b09941",
-          "pnpm-workspace.yaml": "38e47f93ed90",
-          "packages/graph/package.json": "67c1cd104c01"
+          "pnpm-workspace.yaml": "a7963edfe289",
+          "packages/graph/package.json": "3ac3a8d25bf7"
         },
-        "meaning": "1889ef83a0f1",
-        "structure": "0473269c3f05"
+        "meaning": "033ddd5ea5e7",
+        "structure": "bbb4e6873c5c"
       }
     },
     {
@@ -170,7 +172,7 @@
           "scripts/release/audit-consumer-tree.mjs": "665885bbb0bb",
           "scripts/release/__tests__/audit-consumer-tree.test.ts": "2446e1a180a9",
           "scripts/release/smoke-package.mjs": "2750f47d2bc8",
-          "packages/npm-package/__tests__/package-metadata.test.ts": "6c7cf1cd94b4",
+          "packages/npm-package/__tests__/package-metadata.test.ts": "d9e13e769f79",
           ".github/workflows/release.yml": "587ddec87550",
           "scripts/release/installed-package-smoke.mjs": "8575a86b4dc9",
           "scripts/release/__tests__/smoke-package.test.ts": "9a676663b7cc",

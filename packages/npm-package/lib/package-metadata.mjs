@@ -76,6 +76,12 @@ export function createPublishedManifest({ packageManifest, dependencyManifests }
     }
     optionalDependencies.set(name, range);
   }
+  // Lite accepts a wide client range, but query replies changed within 6.x.
+  const clientVersion = requireDependencyRange(manifests, 'falkordb', '@codegraph/graph', 'dependencies');
+  if (!/^6\.\d+\.\d+$/.test(clientVersion)) {
+    throw new TypeError('@codegraph/graph must pin an exact falkordb 6.x version');
+  }
+  optionalDependencies.set('falkordb', clientVersion);
   optionalDependencies.set(
     'falkordblite',
     requireDependencyRange(manifests, 'falkordblite', '@codegraph/graph', 'devDependencies'),

@@ -4,7 +4,7 @@ Red Pushpin helps developers trace code, changes and project knowledge. The webs
 
 ## Embedded storage
 
-Node.js 22 or newer runs the FalkorDB client. FalkorDBLite supplies Valkey and the graph module on Apple silicon macOS and Linux x64. Keep one server per data path and preserve relocation for paths the server cannot use. Warn users about incompatible snapshots in both READMEs. Never replace an old snapshot automatically.
+Node.js 22 or newer runs the FalkorDB client. Pin the same exact client version in the graph package and the published optional dependencies so FalkorDBLite and the bundled external driver both return string metadata. FalkorDBLite supplies Valkey and the graph module on Apple silicon macOS and Linux x64. Keep one server per data path and preserve relocation for paths the server cannot use. Warn users about incompatible snapshots in both READMEs. Never replace an old snapshot automatically.
 
 For external storage, setup waits for the connection attempt, reports the reason when it fails and checks again on a later request.
 

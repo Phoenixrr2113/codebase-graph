@@ -22,7 +22,7 @@
   "dependencies": {
     "@codegraph/logger": "workspace:*",
     "@codegraph/types": "workspace:*",
-    "falkordb": "catalog:"
+    "falkordb": "6.9.2"
   },
   "devDependencies": {
     "falkordblite": "^1.0.0",
