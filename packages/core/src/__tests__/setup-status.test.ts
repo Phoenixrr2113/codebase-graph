@@ -1,8 +1,37 @@
+import { once } from 'node:events';
+import { createServer } from 'node:net';
+import { closeGraphClient, getGraphClient } from '../graphClient';
 import { describe, expect, it, vi } from 'vitest';
 import type { GraphClient } from '@codegraph/graph';
 import { getSetupStatus } from '../setup-status';
 
 describe('getSetupStatus', () => {
+  it('reports a refused external connection while startup is in flight', async () => {
+    const server = createServer();
+    server.listen(0, '127.0.0.1');
+    await once(server, 'listening');
+    const address = server.address();
+    server.close();
+    await once(server, 'close');
+    if (!address || typeof address === 'string') throw new Error('Expected a TCP address');
+
+    vi.stubEnv('CODEGRAPH_DRIVER', 'falkordb');
+    vi.stubEnv('FALKORDB_URL', `127.0.0.1:${address.port}`);
+    try {
+      const started = Date.now();
+      const startup = expect(getGraphClient()).rejects.toThrow(/ECONNREFUSED/);
+      const status = await getSetupStatus({ embeddedSupported: false });
+      await startup;
+      expect(status.storage.ownerState).toBe('blocked');
+      expect(status.storage.error).toContain('ECONNREFUSED');
+      expect(status.storage.error).toContain(String(address.port));
+      expect(Date.now() - started).toBeLessThan(4000);
+    } finally {
+      vi.unstubAllEnvs();
+      await closeGraphClient();
+    }
+  });
+
   it('returns the frozen runtime contract and a provider migration requirement', async () => {
     const storedProfile = { provider: 'voyage', model: 'voyage-code-3', dimension: 1024 } as const;
     const requestedProfile = {

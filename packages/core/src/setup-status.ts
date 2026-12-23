@@ -157,16 +157,18 @@ export async function getSetupStatus(
     const runtime = getGraphClientRuntimeState();
     if (runtime.state === 'ready') {
       client = runtime.client;
-    } else if (runtime.state === 'blocked') {
-      ownerState = 'blocked';
-      storageError = runtime.error;
-    } else if (runtime.state === 'idle') {
+    } else if (runtime.state === 'idle' || requestedDriver(embeddedSupported) === 'falkordb') {
+      // Join an external startup already in progress. A later status read
+      // can start a new attempt after the service becomes available.
       try {
         client = await getGraphClient();
       } catch (error) {
         ownerState = 'blocked';
         storageError = error instanceof Error ? error.message : String(error);
       }
+    } else if (runtime.state === 'blocked') {
+      ownerState = 'blocked';
+      storageError = runtime.error;
     }
   }
 

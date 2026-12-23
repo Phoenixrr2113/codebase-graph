@@ -29,7 +29,7 @@
         "on": "2026-12-23",
         "by": "script",
         "sources": {
-          "contract.md": "358ef4374e11",
+          "contract.md": "fbb941889a5a",
           "README.md": "f8716d9b8bc6",
           "apps/web/app/layout.tsx": "048eeaaccfef",
           "apps/web/components/landing/hero-section.tsx": "c437014d6173",
@@ -43,7 +43,7 @@
       "id": "distribution",
       "term": "Installed package",
       "group": "Project",
-      "meaning": "The package assembles the MCP server, dashboard, parsers and model runtime. Embedded storage uses one Valkey owner per data path and reports incompatible snapshots without migrating them.",
+      "meaning": "The package assembles the MCP server, dashboard, parsers and model runtime. Embedded storage uses one Valkey owner per data path and reports incompatible snapshots without migrating them. External setup reports connection failures and can recover on a later request.",
       "setBy": [
         "packages/npm-package/package.json",
         "packages/npm-package/lib/package-metadata.mjs",
@@ -52,6 +52,8 @@
         "packages/plugin-nlp/package.json",
         "packages/api/package.json",
         "packages/graph/src/client.ts",
+        "packages/graph/src/drivers/falkordb.ts",
+        "packages/core/src/setup-status.ts",
         "packages/graph/src/drivers/falkordblite.ts",
         "packages/graph/src/drivers/embedded-owner-lease.ts",
         "packages/graph/src/drivers/falkordb-shared.ts"
@@ -74,12 +76,14 @@
           "packages/plugin-nlp/package.json": "8e500f83bf86",
           "packages/api/package.json": "51c3d0528497",
           "packages/graph/src/client.ts": "266c4c8e0b72",
+          "packages/graph/src/drivers/falkordb.ts": "8cc838d2f8f5",
+          "packages/core/src/setup-status.ts": "aec28127843c",
           "packages/graph/src/drivers/falkordblite.ts": "98e103689a9f",
           "packages/graph/src/drivers/embedded-owner-lease.ts": "61e14de8459a",
           "packages/graph/src/drivers/falkordb-shared.ts": "d0967767fc4e"
         },
-        "meaning": "d0f260ee1af4",
-        "structure": "b776d3e02780"
+        "meaning": "74e689835a23",
+        "structure": "8b297d8d5d39"
       }
     },
     {

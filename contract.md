@@ -6,6 +6,8 @@ Red Pushpin helps developers trace code, changes and project knowledge. The webs
 
 Node.js 22 or newer runs the FalkorDB client. FalkorDBLite supplies Valkey and the graph module on Apple silicon macOS and Linux x64. Keep one server per data path and preserve relocation for paths the server cannot use. Warn users about incompatible snapshots in both READMEs. Never replace an old snapshot automatically.
 
+For external storage, setup waits for the connection attempt, reports the reason when it fails and checks again on a later request.
+
 ## Maintenance
 
 Changes go through review and the checks in [CI](.github/workflows/ci.yml). Keep dependency upgrades compatible with the [published manifest](packages/npm-package/lib/package-metadata.mjs). Check both the workspace and a fresh npm consumer because workspace overrides do not reach installed packages. Exercise the packed server and dashboard before merging distribution changes.
