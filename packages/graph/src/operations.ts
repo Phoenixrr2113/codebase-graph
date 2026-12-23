@@ -463,19 +463,14 @@ const CYPHER = {
     RETURN r
   `,
 
-  // Export edge operations. Canonical endpoint ids take priority. symbolKind
-  // disambiguates declaration merging only on the legacy name/path fallback.
-  CREATE_EXPORTS_EDGE: `
-    MATCH (f:File)
-    WHERE ($fromId IS NOT NULL AND f.id = $fromId) OR ($fromId IS NULL AND f.filePath = $filePath)
-    MATCH (symbol)
-    WHERE ($toId IS NOT NULL AND symbol.id = $toId) OR
-      ($toId IS NULL AND symbol.name = $symbolName AND symbol.filePath = $filePath AND labels(symbol)[0] = $symbolKind)
-    MERGE (f)-[r:EXPORTS]->(symbol)
-    SET r.asName = $asName,
-        r.isDefault = $isDefault
-    RETURN r
-  `,
+  CREATE_EXPORTS_EDGE(kind:ExportableSymbolKind, ids:{fromId?:string|undefined;toId?:string|undefined}):string {
+    if (!SYMBOL_LABELS.some(label=>label===kind)) throw new Error('Unsupported export kind');
+    const file=ids.fromId!=null ? 'id:$fromId' : 'filePath:$filePath';
+    const symbol=ids.toId!=null ? 'id:$toId' : 'name:$symbolName,filePath:$filePath';
+    return `MATCH (f:File {${file}}), (symbol:${kind} {${symbol}})
+      MERGE (f)-[r:EXPORTS]->(symbol)
+      SET r.asName=$asName,r.isDefault=$isDefault RETURN r`;
+  },
 
   GET_FILE_EXPORTS: `
     MATCH (f:File {filePath: $filePath})-[r:EXPORTS]->(symbol)
@@ -1627,7 +1622,7 @@ class GraphOperationsImpl implements GraphOperations {
     symbolKind: ExportableSymbolKind,
     props: { asName?: string | undefined; isDefault?: boolean | undefined; fromId?: string | undefined; toId?: string | undefined } = {},
   ): Promise<void> {
-    await this.client.query(CYPHER.CREATE_EXPORTS_EDGE, {
+    await this.client.query(CYPHER.CREATE_EXPORTS_EDGE(symbolKind,props), {
       params: {
         fromId: props.fromId ?? null,
         toId: props.toId ?? null,
@@ -2197,13 +2192,11 @@ class GraphOperationsImpl implements GraphOperations {
       );
     }
 
-    // EXPORTS edges (File → exported symbol). Same MATCH + label-predicate
-    // shape as CYPHER.CREATE_EXPORTS_EDGE, see that template for why
-    // symbolKind is required.
+    // File → exported symbol.
     const exportsEdges: ExportsEdgeDescriptor[] = entitiesList.flatMap(e => e.exportsEdges);
     for (const e of exportsEdges) {
       await safeEdge(
-        CYPHER.CREATE_EXPORTS_EDGE,
+        CYPHER.CREATE_EXPORTS_EDGE(e.symbolKind,e),
         {
           fromId: e.fromId ?? null,
           toId: e.toId ?? null,
@@ -2452,13 +2445,11 @@ class GraphOperationsImpl implements GraphOperations {
       );
     }
 
-    // EXPORTS edges (File → exported symbol). Same MATCH + label-predicate
-    // shape as CYPHER.CREATE_EXPORTS_EDGE, see that template for why
-    // symbolKind is required.
+    // File → exported symbol.
     const exportsEdges: ExportsEdgeDescriptor[] = entitiesList.flatMap(e => e.exportsEdges);
     for (const e of exportsEdges) {
       await safeEdge(
-        CYPHER.CREATE_EXPORTS_EDGE,
+        CYPHER.CREATE_EXPORTS_EDGE(e.symbolKind,e),
         {
           fromId: e.fromId ?? null,
           toId: e.toId ?? null,

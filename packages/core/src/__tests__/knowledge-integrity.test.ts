@@ -236,3 +236,39 @@ it('K22 refreshes only returned identities', async () => {
   await knowledgeService.recall('Plan',{type:'T',source:'east'});
   expect((await db.roQuery("MATCH (e:Entity) WHERE e.accessCount>1 RETURN e.scope AS project")).data).toEqual([{project:'east'}]);
 });
+
+it('R2-10 R2-18 follows a single-file rename, then skips all link work on an unchanged folder',async()=>{
+  const root=await project('single');
+  const path=root+'/item.ts';
+  commit(root,'Add function');
+  await refresh(root);
+  await db.query("MATCH (f:Function) CREATE (f)-[:ABOUT {tag:'back'}]->(e:Entity {text:'Plan'})-[:ABOUT {tag:'forward'}]->(f)");
+  await writeFile(path,initial.replace('prepare','finish'));
+  expect(await indexSingleFile(path,undefined,db,false)).toMatchObject({success:true});
+  const read=async()=> (await db.roQuery("MATCH (f:Function {name:'finish'})-[a:ABOUT]->(:Entity)-[b:ABOUT]->(f) RETURN a.tag AS a,b.tag AS b")).data;
+  expect(await read()).toEqual([{a:'back',b:'forward'}]);
+  const spy=vi.spyOn(db,'query');
+  expect(await indexSingleFile(path,root,db,false)).toMatchObject({success:true});
+  await refresh(root);
+  expect(spy.mock.calls.some(([q])=>q.includes('ABOUT'))).toBe(false);
+  spy.mockRestore();
+  await refresh(root,true);
+  expect(await read()).toEqual([{a:'back',b:'forward'}]);
+});
+
+it('resumes an interrupted restore even after the last file hash has been written', async () => {
+  const root = await project('after-write');
+  commit(root, 'Add function');
+  await refresh(root);
+  await db.query("MATCH (f:Function) CREATE (:Entity {text:'Plan'})-[:ABOUT]->(f)");
+  const write = db.query.bind(db);
+  const stop = vi.spyOn(db, 'query').mockImplementation(async (query, options) => {
+    if (query.includes('DETACH DELETE p') && query.includes('saved:ABOUT')) throw new Error('before restore');
+    return write(query, options);
+  });
+  const result = await indexProject(root, { client: db, force: true, embeddings: false });
+  stop.mockRestore();
+  expect(result.success).toBe(false);
+  await refresh(root);
+  expect((await db.roQuery('MATCH (:Entity)-[:ABOUT]->(f:Function) RETURN f.name AS name')).data).toEqual([{ name:'prepare' }]);
+});

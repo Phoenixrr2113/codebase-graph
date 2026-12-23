@@ -24,7 +24,7 @@ vi.mock('@codegraph/core', () => ({
   getActiveProjectPaths: vi.fn(),
 }));
 
-import { codeGraphService, getGraphClient, getSetupStatus, indexProject } from '@codegraph/core';
+import { codeGraphService, getGraphClient, getSetupStatus, indexProject, getActiveProjectPaths } from '@codegraph/core';
 import { handleIndex, indexPersonaDefinition } from '../personas/codebase';
 
 /**
@@ -318,6 +318,16 @@ describe('codebase persona: reindex history window', () => {
       },
       errorMessages: [],
     });
+  });
+
+  it('reports a failed unscoped reindex when the connection fails before the first file',async()=>{
+    vi.mocked(getActiveProjectPaths).mockResolvedValueOnce(['/tmp']);
+    mockIndexProject.mockResolvedValueOnce({success:false,projectId:'',projectName:'repo',
+      stats:{files:0,entities:0,edges:0,errors:1,durationMs:0},errorMessages:['Connection refused']});
+    expect(await handleIndex({action:'reindex'})).toMatchObject({success:false,filesProcessed:0,errors:['Connection refused']});
+    vi.mocked(getActiveProjectPaths).mockResolvedValueOnce(['/tmp']);
+    mockIndexProject.mockRejectedValueOnce(new Error('Connection refused'));
+    expect(await handleIndex({action:'reindex'})).toMatchObject({success:false,filesProcessed:0});
   });
 
   it('declares both history inputs in the public schema', () => {

@@ -229,6 +229,7 @@ export async function triggerReindex(input: ReindexInput): Promise<ReindexOutput
 
     logger.info(`Re-indexing ${activePaths.length} active project(s) (mode: ${input.mode})`);
 
+    let success = true;
     let totalFiles = 0;
     let totalEntities = 0;
 
@@ -242,6 +243,7 @@ export async function triggerReindex(input: ReindexInput): Promise<ReindexOutput
           ...(input.historyMaxCommits !== undefined && { historyMaxCommits: input.historyMaxCommits }),
           ...(input.concurrency != null && { concurrency: input.concurrency }),
         });
+        success &&= result.success;
         totalFiles += result.stats.files;
         totalEntities += result.stats.entities;
         errors.push(...result.errorMessages);
@@ -249,6 +251,7 @@ export async function triggerReindex(input: ReindexInput): Promise<ReindexOutput
         totalGitCommits += result.stats.commitsProcessed ?? 0;
         totalGitEdges += result.stats.gitEdges ?? 0;
       } catch (err) {
+        success = false;
         const msg = `Failed to index ${rootPath}: ${err instanceof Error ? err.message : err}`;
         errors.push(msg);
         logger.error(msg);
@@ -256,7 +259,7 @@ export async function triggerReindex(input: ReindexInput): Promise<ReindexOutput
     }
 
     return {
-      success: true,
+      success,
       filesProcessed: totalFiles,
       symbolsUpdated: totalEntities,
       gitCommitsSynced: totalGitCommits,

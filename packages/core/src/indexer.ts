@@ -517,6 +517,46 @@ export async function indexProject(
   }
 }
 
+async function stageLinks(client: GraphClient, id: string, path?: string): Promise<void> {
+  await client.query(`
+    MATCH (project:Project {id:$id}), (e:Entity)-[a:ABOUT]-(target)
+    WHERE target.projectId=$id AND NOT target:PendingAbout AND ($path IS NULL OR target.filePath=$path)
+    CREATE (e)-[saved:ABOUT]->(:PendingAbout {projectId:$id,targetLabel:labels(target)[0],
+      symbolId:target.id,path:target.filePath,body:target.bodySnippet,line:target.startLine,reverse:startNode(a)=target})
+    SET project.restoringLinks=true,saved=properties(a) DELETE a`, {params:{id,path:path ?? null}});
+}
+
+async function restoreLinks(client: GraphClient, id: string, path?: string): Promise<string[]> {
+  const params={id,path:path ?? null};
+  const pending=`MATCH (e:Entity)-[saved:ABOUT]->(p:PendingAbout {projectId:$id})
+    WHERE ($path IS NULL OR p.path=$path)`;
+  const labels=await client.roQuery<{label:string}>(`${pending} RETURN DISTINCT p.targetLabel AS label`,{params});
+  for (const {label} of labels.data) {
+    if (label!=='File' && ![...SOURCE_SYMBOL_LABELS].some(kind=>kind===label)) continue;
+    const key=label==='File' ? 'filePath:p.path' : 'id:p.symbolId';
+    const rename=label==='Function' ? `
+      OPTIONAL MATCH (:File {filePath:p.path})-[:CONTAINS]->(f:Function)
+      WHERE size(exact)=0 AND f.projectId=$id AND f.startLine=p.line AND size(p.body)<500 AND f.bodySnippet=p.body
+      WITH e,saved,p,exact+collect(f) AS targets` : 'WITH e,saved,p,exact AS targets';
+    await client.query(`${pending} AND p.targetLabel=$label
+    OPTIONAL MATCH (t:${label} {${key}}) WHERE t.projectId=$id
+    WITH e,saved,p,collect(t) AS exact
+    ${rename}
+    WITH e,saved,p,targets WHERE size(targets)=1
+    WITH e,saved,p,targets[0] AS target
+    FOREACH (i IN CASE WHEN p.reverse THEN [] ELSE [1] END |
+      CREATE (e)-[link:ABOUT]->(target) SET link=properties(saved))
+    FOREACH (i IN CASE WHEN p.reverse THEN [1] ELSE [] END |
+      CREATE (target)-[back:ABOUT]->(e) SET back=properties(saved))
+    DETACH DELETE p`,{params:{...params,label}});
+  }
+  await client.query('MATCH (project:Project {id:$id}) REMOVE project.restoringLinks',{params});
+  if (!labels.data.length) return [];
+  const missing=await client.roQuery<{symbol:string;path:string}>(
+    `${pending} RETURN coalesce(p.symbolId,p.targetLabel) AS symbol,p.path AS path`,{params});
+  return missing.data.map(p=>`Unresolved ABOUT link for ${p.symbol} in ${p.path}`);
+}
+
 async function runProjectIndex(rootPath: string, options: IndexProjectOptions): Promise<IndexResult> {
   const startTime = Date.now();
   const historyValidationError = validateHistoryWindowOptions(options);
@@ -652,23 +692,8 @@ async function runProjectIndex(rootPath: string, options: IndexProjectOptions): 
       }
     }
 
-    // Detach bridges before either incremental cleanup or a full clear.
-    if (existingProject) {
-      await graphClient.query(`
-        MATCH (e:Entity)-[a:ABOUT]-(target)
-        WHERE target.projectId=$id AND NOT target:PendingAbout
-        CREATE (e)-[saved:ABOUT]->(:PendingAbout {projectId:$id, targetLabel:labels(target)[0],
-          symbolId:target.id, path:target.filePath, reverse:startNode(a)=target})
-        SET saved=properties(a) DELETE a`, { params: { id: project.id } });
-    }
-
     const discoveredPaths = new Set(files);
     const vanishedPaths = [...storedHashes.keys()].filter(path => !discoveredPaths.has(path));
-    if (vanishedPaths.length > 0) {
-      await Promise.all(vanishedPaths.map(path => ops.removeFileAndCleanup(path)));
-      logger.info(`Incremental: removed ${vanishedPaths.length} vanished file${vanishedPaths.length === 1 ? '' : 's'}`);
-    }
-
     const persistedCatalogSymbols = !force && existingProject
       ? await loadPersistedCatalogSymbols(graphClient, project.id)
       : [];
@@ -705,7 +730,7 @@ async function runProjectIndex(rootPath: string, options: IndexProjectOptions): 
         if (result.status === 'rejected') {
           // A tracked file removed locally can still be listed by git ls-files.
           const path = batch[index]!;
-          if (result.reason?.code === 'ENOENT' && storedHashes.has(path)) await ops.removeFileAndCleanup(path);
+          if (result.reason?.code === 'ENOENT' && storedHashes.has(path)) vanishedPaths.push(path);
           continue;
         }
         const file = result.value;
@@ -720,6 +745,10 @@ async function runProjectIndex(rootPath: string, options: IndexProjectOptions): 
         }
       }
     }
+
+    const refreshLinks = existingProject && (force || filesToProcess.length || vanishedPaths.length);
+    if (refreshLinks) await stageLinks(graphClient, project.id);
+    await Promise.all(vanishedPaths.map(path => ops.removeFileAndCleanup(path)));
 
     const hashDurationMs = Date.now() - startTime;
     if (skippedCount > 0) {
@@ -974,27 +1003,10 @@ async function runProjectIndex(rootPath: string, options: IndexProjectOptions): 
       }
     }
 
-    // Retry pending links on incremental runs too. Restore and remove each
-    // pending record atomically, so an interruption cannot duplicate it.
-    const params = { id: project.id };
-    await graphClient.query(`
-      MATCH (e:Entity)-[saved:ABOUT]->(p:PendingAbout {projectId:$id})
-      MATCH (target) WHERE target.projectId=$id AND p.targetLabel IN labels(target)
-        AND ((target:File AND target.filePath=p.path) OR (NOT target:File AND target.id=p.symbolId))
-      WITH e,saved,p,collect(target) AS targets WHERE size(targets)=1
-      WITH e,saved,p,targets[0] AS target
-      FOREACH (i IN CASE WHEN p.reverse THEN [] ELSE [1] END |
-        CREATE (e)-[link:ABOUT]->(target) SET link=properties(saved))
-      FOREACH (i IN CASE WHEN p.reverse THEN [1] ELSE [] END |
-        CREATE (target)-[back:ABOUT]->(e) SET back=properties(saved))
-      DETACH DELETE p`, { params });
-    const unresolved = await graphClient.roQuery<{ target: string; path: string }>(
-      'MATCH (p:PendingAbout {projectId:$id}) RETURN coalesce(p.symbolId,p.targetLabel) AS target,p.path AS path', { params });
-    for (const row of unresolved.data) {
-      const message = `Unresolved ABOUT link for ${row.target} in ${row.path}`;
-      logger.warn(message);
-      errorMessages.push(message);
-    }
+    // A crash after the last hash was saved can leave only the restore outstanding.
+    if (refreshLinks || (existingProject && (await graphClient.roQuery(
+      'MATCH (p:Project {id:$id}) WHERE p.restoringLinks=true RETURN p.id', { params: { id: project.id } },
+    )).data.length)) errorMessages.push(...await restoreLinks(graphClient, project.id));
 
     // Embeddings (runs after all structure is committed)
     if (allParsed.length > 0 && embeddingsEnabled) {
@@ -1194,9 +1206,15 @@ export async function indexSingleFile(
       return { success: true, entities: 0, edges: 0, error: `Skipped: file too large (${(fileStat.size / 1024).toFixed(0)} KB)` };
     }
 
+    const fileEntity = createFileEntityFromContent(filePath, content, fileStat.mtime);
+    const owner = (await graphClient.roQuery<{id:string; hash:string; restoring:boolean}>(
+      `MATCH (p:Project)-[:HAS_FILE]->(f:File {filePath:$filePath})
+       WHERE $root IS NULL OR p.rootPath=$root RETURN p.id AS id, f.hash AS hash, p.restoringLinks AS restoring`,
+      { params: { filePath, root: projectRoot ?? null } },
+    )).data[0];
+    if (owner && owner.hash === fileEntity.hash && !owner.restoring) return { success: true, entities: 0, edges: 0 };
     const syntaxTree = await parseFile(filePath);
     const extracted = extractEntitiesForFile(syntaxTree.rootNode, filePath);
-    const fileEntity = createFileEntityFromContent(filePath, content, fileStat.mtime);
     // No barrelIndex here (accepted limitation, not a bug): resolving a
     // callee through a barrel re-export chain requires every project file's
     // re-exports to already be known (see buildBarrelResolutionIndexes() in
@@ -1214,7 +1232,7 @@ export async function indexSingleFile(
     // Skip non-exported variables
     parsed.variables = parsed.variables.filter(v => v.isExported);
 
-    const existingProject = projectRoot ? await ops.getProjectByRoot(projectRoot) : null;
+    const existingProject = owner ?? (projectRoot ? await ops.getProjectByRoot(projectRoot) : null);
     const persistedCatalogSymbols = existingProject
       ? await loadPersistedCatalogSymbols(graphClient, existingProject.id)
       : [];
@@ -1228,9 +1246,12 @@ export async function indexSingleFile(
     // removeFileAndCleanup(), which would destroy this File node's
     // MODIFIED_IN / HAS_FILE / EXPORTS edges along with it. True deletions
     // go through removeFileAndCleanup() directly, from onFileRemoved.
+    if (existingProject) await stageLinks(graphClient, existingProject.id, filePath);
     await ops.removeFileContents(filePath);
     await ops.batchUpsert(parsed);
     await sweepStaleSymbols(ops, parsed);
+    if (existingProject) await ops.linkProjectFile(existingProject.id,filePath);
+    const unresolved=existingProject ? await restoreLinks(graphClient,existingProject.id,owner?.restoring ? undefined : filePath) : [];
     await ops.recomputeGraphDegrees();
 
     // Embedding pass — deferred (background) or blocking
@@ -1267,6 +1288,7 @@ export async function indexSingleFile(
       entities: entityCount,
       edges: edgeCount,
     };
+    if (unresolved.length) result.error=unresolved.join('\n');
     if (embedded > 0) result.embedded = embedded;
     return result;
   } catch (err) {
