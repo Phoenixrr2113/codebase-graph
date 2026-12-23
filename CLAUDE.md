@@ -57,7 +57,7 @@ Use `project` for scoped entities, `headProject` and `tailProject` for scoped en
 | `decay_and_prune` | Temporal maintenance: decay relevance, prune stale entities | (none) |
 | `get_knowledge_stats` | Memory statistics | (none) |
 
-Use `details: true` for full proof and IDs. Continue pages with `offset: nextOffset`. Correct a fact with `correction: true` and its `version` in `replaces`. A structured store can link its entity or head with `code: {project, path, symbol}`. The symbol is optional.
+Use `details: true` for full proof and IDs. Continue pages with `offset: nextOffset`. Correct a fact with `correction: true` and its `version` in `replaces`. A structured store can link its entity or head with `code: {project, path, symbol}`. The symbol is optional. Without a code project, the server uses the head project or the sole active project. Check pendingLinks on typed recall. Use the version from the intended source or its proof.
 
 **Recall parameters (all optional):**
 - `at`: ISO timestamp for point-in-time: "what was true on March 1st?"

@@ -141,3 +141,9 @@ describe('source package pack guard', () => {
     );
   });
 });
+
+it('includes the knowledge guide in the package README', async () => {
+  const { readFileSync } = await import('node:fs');
+  const build = readFileSync(new URL('../build.mjs', import.meta.url), 'utf8');
+  expect(build).toContain("readFileSync(resolve(packageDirectory, 'README.md')");
+});
