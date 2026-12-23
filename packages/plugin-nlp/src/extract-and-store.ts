@@ -407,6 +407,7 @@ export interface ConversationExtractionResult {
   episodesWithEntities: number;
   /** Per-episode extraction results */
   episodeResults: ExtractAndStoreResult[];
+  outcomes: NonNullable<ImportResult['outcomes']>;
   /** Aggregate entity count across all episodes */
   entities: number;
   /** Aggregate relationship count across all episodes */
@@ -468,7 +469,7 @@ export async function extractConversation(
   const result: ConversationExtractionResult = {
     totalEpisodes: episodes.length,
     episodesWithEntities: 0,
-    episodeResults: [],
+    episodeResults: [], outcomes: [],
     entities: 0,
     relationships: 0,
     embedded: 0,
@@ -489,6 +490,7 @@ export async function extractConversation(
 
   for (let i = 0; i < episodes.length; i++) {
     const episode = episodes[i]!;
+    const turnId = episode.id ?? String(episode.index);
 
     // Build sliding context from prior episodes
     const context = buildEpisodeContext(episodes, i, windowSize);
@@ -500,7 +502,6 @@ export async function extractConversation(
 
     try {
       // Use extractAndStore with context-aware extraction
-      const turnId = episode.id ?? String(episode.index);
       const validAt = episode.timestamp ? Date.parse(episode.timestamp) : null;
       const epResult = await extractAndStore(episodeText, ops, {
         ...config,
@@ -509,6 +510,7 @@ export async function extractConversation(
       });
 
       result.episodeResults.push(epResult);
+      for (const row of epResult.outcomes ?? []) result.outcomes.push({ ...row, turnId });
       result.entities += epResult.entities;
       result.relationships += epResult.relationships;
       if (epResult.embedded) result.embedded += epResult.embedded;
@@ -518,35 +520,35 @@ export async function extractConversation(
       // Speaker attribution: create Person entity + SAID relationships
       if (episode.speaker && epResult.entities > 0) {
         try {
-          await ops.createEntity({
+          const id = await ops.createEntity({
             text: episode.speaker, project: config.project, origin: 'extracted',
             type: 'Person',
             confidence: 0.85,
             sampleId: epResult.sampleId,
           });
 
-          // Link speaker to each extracted entity via SAID
-          for (const entity of epResult.annotated.entities) {
+          result.outcomes.push({ kind: 'entity', index: epResult.annotated.entities.length, turnId, stored: true, id });
+        } catch (error) {
+          result.outcomes.push({ kind: 'entity', index: epResult.annotated.entities.length, turnId, stored: false, error: String(error) });
+        }
+        for (const [offset, entity] of epResult.annotated.entities.entries()) {
+          const index = epResult.annotated.relationships.length + offset;
+          try {
             await ops.createRelationship({
               headText: episode.speaker, headProject: config.project, tailProject: config.project,
               origin: 'extracted', validAt, turnId, source: config.source ?? epResult.sampleId,
-              headType: 'Person',
-              tailText: entity.text,
-              tailType: entity.type,
-              type: 'SAID',
-              confidence: 0.8,
-              fact: `${episode.speaker} mentioned ${entity.text}`,
+              headType: 'Person', tailText: entity.text, tailType: entity.type,
+              type: 'SAID', confidence: 0.8, fact: `${episode.speaker} mentioned ${entity.text}`,
               sampleId: epResult.sampleId,
             });
+            result.outcomes.push({ kind: 'relationship', index, turnId, stored: true });
+          } catch (error) {
+            result.outcomes.push({ kind: 'relationship', index, turnId, stored: false, error: String(error) });
           }
-        } catch (error) {
-          logger.warn(`Speaker attribution failed: ${String(error)}`);
         }
       }
     } catch (error) {
-      logger.warn(
-        `Failed to extract episode ${i} (${episode.speaker ?? 'unknown'}): ${error}`,
-      );
+      result.outcomes.push({ kind: 'entity', index: i, turnId, stored: false, error: `Turn extraction failed: ${String(error)}` });
     }
 
     // Progress callback
@@ -689,7 +691,7 @@ export async function ingestConversation(
 
   const result: IngestConversationResult = {
     unknownTimeTurns: chunkResult.episodes.filter(e => !e.timestamp).map(e => e.id ?? String(e.index)),
-    outcomes: extractResult.episodeResults.flatMap(e => e.outcomes ?? []),
+    outcomes: extractResult.outcomes,
     totalEpisodes: extractResult.totalEpisodes,
     episodesWithEntities: extractResult.episodesWithEntities,
     entities: extractResult.entities,

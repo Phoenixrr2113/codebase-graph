@@ -241,3 +241,28 @@ it('rejects collisions, unqualified endpoints and wrong vectors without adding e
   expect(result.outcomes).toMatchObject([{ index: 0, stored: false, error: expect.stringContaining('vector') }]);
   expect(await current()).toEqual([]);
 });
+
+it('moves arbitrary bridge properties in both directions and keeps repeated turn evidence', async () => {
+  await ops.createEntity({ text: 'Schedule', type: head.type });
+  await db.query("MATCH (e:Entity {text:'Plan'}) CREATE (e)-[:ABOUT {tag:'out'}]->(f:File {filePath:'a.ts'})-[:ABOUT {tag:'in'}]->(e)");
+  for (const time of [null, 201, 201]) {
+    await ops.createRelationship({ ...edge, source: 'notes', sampleId: 'notes#' + time, turnId: String(time), validAt: time });
+  }
+  expect(await ops.mergeEntities('Schedule', head.type, head.text, head.type)).toMatchObject({ deleted: true, transferredAboutEdges: 2 });
+  expect(await rows("MATCH (e:Entity {text:'Schedule'})-[a:ABOUT]->(:File)-[b:ABOUT]->(e) RETURN a.tag AS outgoing, b.tag AS incoming"))
+    .toEqual([{ outgoing: 'out', incoming: 'in' }]);
+  expect(await ops.getRelationships({})).toMatchObject([{ turns: [
+    { source: 'notes', turnId: 'null', time: null }, { source: 'notes', turnId: '201', time: 201 },
+  ] }]);
+});
+
+it('keeps one current fact when two aliases already have assertions about the same endpoint', async () => {
+  await ops.createEntity({ text: 'Alias', type: head.type });
+  await ops.createRelationship({ ...edge, headText: 'Alias', validAt: 200, fact: 'later' });
+  await ops.createRelationship(edge);
+  expect(await ops.mergeEntities(head.text, head.type, 'Alias', head.type)).toMatchObject({ deleted: true });
+  expect(await current()).toMatchObject([{ fact: 'later' }]);
+  expect(await ops.getEntityTimeline(head.text)).toMatchObject([
+    { fact: 'trial', invalidAt: 200 }, { fact: 'later', invalidAt: null },
+  ]);
+});

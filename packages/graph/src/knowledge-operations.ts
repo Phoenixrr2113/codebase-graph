@@ -127,13 +127,18 @@ export interface RelationshipResult extends Evidence {
   confidence: number;
   fact: string | null;
   sampleIds?: string[];
-  source?: string;
-  turnId?: string;
-  validAt?: number | null;
+  source?: string | undefined;
+  turnId?: string | undefined;
+  turns?: { source: string; turnId: string; time: number | null }[] | undefined;
+  validAt?: number | null | undefined;
   invalidAt?: number | null;
   expiredAt?: number | null;
   forgetAfter?: number | null;
 }
+
+export type SpeakerMention = EntitySearchResult & Pick<RelationshipResult, 'source' | 'turnId' | 'turns' | 'validAt'> & {
+  fact?: string | null;
+};
 
 export interface TemporalQueryResult extends RelationshipResult {
   validAt: number | null;
@@ -159,6 +164,7 @@ export interface EntityFilter {
 }
 
 export interface RelationshipFilter {
+  textContains?: string | undefined;
   entityText?: string | undefined;
   entityType?: string | undefined;
   relationType?: string | undefined;
@@ -174,7 +180,7 @@ export interface RelationshipFilter {
 export interface ImportResult {
   entities: number;
   relationships: number;
-  outcomes?: Array<{ kind: 'entity' | 'relationship'; index: number; stored: boolean; id?: string; error?: string }>;
+  outcomes?: Array<{ kind: 'entity' | 'relationship'; index: number; turnId?: string; stored: boolean; id?: string; error?: string }>;
 }
 
 /**
@@ -299,8 +305,7 @@ export interface KnowledgeOperations {
    * Merge duplicate entity into canonical: transfer relationships and ABOUT edges,
    * then delete the duplicate.
    *
-   * Entities are identified by {text, type}, the key every other method on
-   * this interface uses. Nothing about that key requires the caller to
+   * Entities are identified by text and type within one project or shared scope. Nothing about that key requires the caller to
    * supply node identity, which means this function refuses up front,
    * before touching the graph, whenever the key does not unambiguously name
    * exactly two distinct physical nodes:
@@ -326,7 +331,7 @@ export interface KnowledgeOperations {
 
   // --- Speaker Queries ---
   /** Get entities mentioned by a speaker (via SAID relationships) */
-  getEntitiesBySpeaker(speakerText: string, limit?: number, filter?: RelationshipFilter): Promise<Array<EntitySearchResult & { fact?: string | null }>>;
+  getEntitiesBySpeaker(speakerText: string, limit?: number, filter?: RelationshipFilter): Promise<SpeakerMention[]>;
 
   // --- Fact Search ---
   /** Search relationships by fact embedding similarity */
@@ -376,7 +381,8 @@ const FACT_FIELDS = `h.id AS headId, h.text AS headText, h.type AS headType, CAS
   t.id AS tailId, t.text AS tailText, t.type AS tailType, CASE WHEN coalesce(t.scope,-1)=-1 THEN '' ELSE t.scope END AS tailProject,
   r.type AS relationType, r.confidence AS confidence, r.fact AS fact,
   r.valid_at AS validAt, r.invalid_at AS invalidAt, r.expired_at AS expiredAt, r.forget_after AS forgetAfter,
-  r.source AS source, r.turnId AS turnId, CASE WHEN r.sampleIds IS NULL THEN [] ELSE ${sources('r.sampleIds')} END AS sampleIds,
+  r.source AS source, r.turnId AS turnId,
+  [item IN coalesce(r.turns,[]) | {source:item[0], turnId:item[1], time:CASE WHEN item[2] <> '' THEN item[2] END}] AS turns, CASE WHEN r.sampleIds IS NULL THEN [] ELSE ${sources('r.sampleIds')} END AS sampleIds,
   coalesce(r.origin,'unknown') AS origin, coalesce(r.verification,'unknown') AS verification, r.evidence AS evidence`;
 
 const KG_CYPHER = {
@@ -458,6 +464,8 @@ const KG_CYPHER = {
           old.sampleIds = ${sources('old.sampleIds')})
     FOREACH (same IN CASE WHEN retry IS NULL THEN [] ELSE [retry] END |
       SET same.sampleIds = ${sources('coalesce(same.sampleIds,[]) + [$sampleId]')},
+          same.turns = CASE WHEN $turnId IS NULL OR $turn IN coalesce(same.turns,[]) THEN same.turns
+            ELSE coalesce(same.turns,[]) + [$turn] END,
           same.fact_embedding = CASE WHEN $vector IS NULL THEN same.fact_embedding ELSE vecf32($vector) END,
           same.verification = CASE WHEN $verification = 'verified' THEN $verification ELSE same.verification END,
           same.evidence = coalesce($evidence,same.evidence))
@@ -466,7 +474,7 @@ const KG_CYPHER = {
         fact_embedding:CASE WHEN $vector IS NOT NULL THEN vecf32($vector) END,
         valid_at:CASE WHEN $correction THEN prior.valid_at ELSE $validAt END,
         invalid_at:endAt, created_at:$now, forget_after:$forgetAfter, forget_reason:$forgetReason,
-        source:$source, turnId:$turnId, sampleIds:[$sampleId], properties:$properties,
+        source:$source, turnId:$turnId, turns:CASE WHEN $turnId IS NOT NULL THEN [$turn] END, sampleIds:[$sampleId], properties:$properties,
         origin:$origin, verification:$verification, evidence:$evidence}]->(t))
     RETURN retry IS NULL AS created
   `,
@@ -675,7 +683,8 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
       ...endpoints, ...trust(rel), now, validAt, at: validAt ?? now, invalidAt: rel.invalidAt ?? null,
       correction: rel.correction ?? false, relType: rel.type, confidence: rel.confidence ?? 1,
       fact: rel.fact ?? null, vector, forgetAfter, forgetReason: rel.forgetReason ?? null,
-      sampleId: rel.sampleId ?? 'unknown', hasSource: !!rel.sampleId, source: rel.source ?? rel.sampleId ?? null,
+      sampleId: rel.sampleId ?? rel.source ?? 'unknown', hasSource: !!(rel.sampleId || rel.source), source: rel.source ?? rel.sampleId ?? null,
+      turn: [rel.source ?? rel.sampleId ?? 'unknown', rel.turnId ?? '', validAt ?? ''],
       turnId: rel.turnId ?? null, properties: JSON.stringify(rel.properties ?? {}),
     } });
     if (!result.data.length) {
@@ -718,9 +727,10 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
     const where: string[] = [];
     let match = '(h:Entity)-[r:RELATES_TO]->(t:Entity)';
     const endpoint = (node: string): string => [
-      q.entityText && node + '.text=$entityText', q.entityType && node + '.type=$entityType',
+      q.textContains && node + '.text CONTAINS $contains', q.entityText && node + '.text=$entityText', q.entityType && node + '.type=$entityType',
     ].filter(Boolean).join(' AND ');
-    if (q.entityText || q.entityType) {
+    if (q.entityText || q.entityType || q.textContains) {
+      params.contains = q.textContains ?? null;
       params.entityText = q.entityText ?? null;
       params.entityType = q.entityType ?? null;
       if (q.direction === 'outgoing') where.push(endpoint('h'));
@@ -742,6 +752,7 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
       const field = mode === 'established' ? 'r.valid_at' : 'r.invalid_at';
       where.push(`${field} >= $from AND ${field} <= $to`);
       Object.assign(params, range);
+      order = `ORDER BY ${field} ASC`;
       extra = `, '${mode}' AS change`;
     } else if (mode === 'timeline') {
       extra = `, (${activeFact()}) AS isActive`;
@@ -859,7 +870,7 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
   // --- Speaker Queries ---
 
   @trace()
-  async getEntitiesBySpeaker(speakerText: string, limit = 50, filter: RelationshipFilter = {}): Promise<Array<EntitySearchResult & { fact?: string | null }>> {
+  async getEntitiesBySpeaker(speakerText: string, limit = 50, filter: RelationshipFilter = {}): Promise<SpeakerMention[]> {
     const mentions = await this.getRelationships({ ...filter, entityText: speakerText, direction: 'outgoing', relationType: 'SAID', limit });
     if (!mentions.length) return [];
     const result = await this.client.roQuery<EntitySearchResult>(`MATCH (n:Entity) WHERE n.id IN $ids RETURN ${ENTITY_FIELDS}`,
@@ -867,7 +878,7 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
     const byId = new Map(result.data.map(e => [e.id,e]));
     return mentions.flatMap(m => {
       const entity = byId.get(m.tailId ?? '');
-      return entity ? [{ ...entity, fact: m.fact, source: m.source ?? m.sampleIds?.[0], turnId: m.turnId, validAt: m.validAt }] : [];
+      return entity ? [{ ...entity, fact: m.fact, source: m.source ?? m.sampleIds?.[0], turnId: m.turnId, turns: m.turns, validAt: m.validAt }] : [];
     });
   }
 
@@ -1061,64 +1072,53 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
       return { transferredRelationships, transferredAboutEdges, success: false, deleted: false, errors: [message] };
     }
 
-    // 1. Transfer outgoing RELATES_TO edges from duplicate to canonical
-    //    (duplicate)-[r:RELATES_TO]->(other) -> (canonical)-[r2:RELATES_TO]->(other)
-    try {
-      const outgoing = await this.client.query<{ count: number }>(`
-        MATCH (dup:Entity { text: $dupText, type: $dupType })-[r:RELATES_TO]->(other:Entity)
-        MATCH (canon:Entity { text: $canonText, type: $canonType })
-        WHERE coalesce(dup.scope,-1)=$project AND coalesce(canon.scope,-1)=$project
-        CREATE (canon)-[r2:RELATES_TO]->(other)
-        SET r2=properties(r)
-        DELETE r
-        RETURN count(r2) AS count
-      `, {
-        params: {
-          dupText: duplicateText, dupType: duplicateType, project,
-          canonText: canonicalText, canonType: canonicalType,
-        },
-      });
-      transferredRelationships += outgoing.data[0]?.count ?? 0;
-    } catch (error) {
-      const message = toErrorMessage(error);
-      logger.error(`mergeEntities ${mergeLabel}: outgoing RELATES_TO transfer failed: ${message}`);
-      errors.push(`outgoing RELATES_TO transfer failed: ${message}`);
-    }
-
-    // 2. Transfer incoming RELATES_TO edges from duplicate to canonical
-    //    (other)-[r:RELATES_TO]->(duplicate) -> (other)-[r2:RELATES_TO]->(canonical)
-    try {
-      const incoming = await this.client.query<{ count: number }>(`
-        MATCH (other:Entity)-[r:RELATES_TO]->(dup:Entity { text: $dupText, type: $dupType })
-        MATCH (canon:Entity { text: $canonText, type: $canonType })
-        WHERE coalesce(dup.scope,-1)=$project AND coalesce(canon.scope,-1)=$project
-        CREATE (other)-[r2:RELATES_TO]->(canon)
-        SET r2=properties(r)
-        DELETE r
-        RETURN count(r2) AS count
-      `, {
-        params: {
-          dupText: duplicateText, dupType: duplicateType, project,
-          canonText: canonicalText, canonType: canonicalType,
-        },
-      });
-      transferredRelationships += incoming.data[0]?.count ?? 0;
-    } catch (error) {
-      const message = toErrorMessage(error);
-      logger.error(`mergeEntities ${mergeLabel}: incoming RELATES_TO transfer failed: ${message}`);
-      errors.push(`incoming RELATES_TO transfer failed: ${message}`);
+    // Move whole records in their original direction. If both names had an
+    // open assertion, close the earlier one without losing either record.
+    const params = { dupText: duplicateText, dupType: duplicateType, project,
+      canonText: canonicalText, canonType: canonicalType, now: Date.now() };
+    const dup = '(dup:Entity { text: $dupText, type: $dupType })';
+    for (const direction of ['outgoing', 'incoming']) {
+      const outgoing = direction === 'outgoing';
+      const from = outgoing ? '(canon)' : '(other)';
+      const to = outgoing ? '(other)' : '(canon)';
+      try {
+        const moved = await this.client.query<{ count: number }>(`
+          MATCH ${outgoing ? dup : '(other:Entity)'}-[r:RELATES_TO]->${outgoing ? '(other:Entity)' : dup}
+          MATCH (canon:Entity { text: $canonText, type: $canonType })
+          WHERE coalesce(dup.scope,-1)=$project AND coalesce(canon.scope,-1)=$project
+          OPTIONAL MATCH ${from}-[peer:RELATES_TO]->${to}
+          WHERE peer.type=r.type AND peer.invalid_at IS NULL AND r.invalid_at IS NULL
+            AND peer.expired_at IS NULL AND r.expired_at IS NULL
+          WITH canon,other,r,peer,coalesce(r.valid_at,r.created_at,$now) AS movedStart,
+               coalesce(peer.valid_at,peer.created_at,$now) AS existingStart
+          CREATE ${from}-[r2:RELATES_TO]->${to}
+          SET r2=properties(r)
+          FOREACH (prior IN CASE WHEN peer IS NULL THEN [] WHEN movedStart > existingStart THEN [peer] ELSE [r2] END |
+            SET prior.invalid_at = CASE WHEN movedStart > existingStart THEN movedStart ELSE existingStart END)
+          DELETE r
+          RETURN count(r2) AS count
+        `, { params });
+        transferredRelationships += moved.data[0]?.count ?? 0;
+      } catch (error) {
+        const message = `${direction} RELATES_TO transfer failed: ${toErrorMessage(error)}`;
+        logger.error(`mergeEntities ${mergeLabel}: ${message}`);
+        errors.push(message);
+      }
     }
 
     // 3. Transfer ABOUT edges from duplicate to canonical
     try {
       const about = await this.client.query<{ count: number }>(`
-        MATCH (dup:Entity { text: $dupText, type: $dupType })-[a:ABOUT]->(target)
+        MATCH (dup:Entity { text: $dupText, type: $dupType })-[a:ABOUT]-(target)
         MATCH (canon:Entity { text: $canonText, type: $canonType })
         WHERE coalesce(dup.scope,-1)=$project AND coalesce(canon.scope,-1)=$project
-        CREATE (canon)-[a2:ABOUT]->(target)
-        SET a2=properties(a)
+        WITH DISTINCT a, canon, dup, target
+        FOREACH (i IN CASE WHEN startNode(a)=dup THEN [1] ELSE [] END |
+          CREATE (canon)-[a2:ABOUT]->(target) SET a2=properties(a))
+        FOREACH (i IN CASE WHEN endNode(a)=dup THEN [1] ELSE [] END |
+          CREATE (target)-[a3:ABOUT]->(canon) SET a3=properties(a))
         DELETE a
-        RETURN count(a2) AS count
+        RETURN count(*) AS count
       `, {
         params: {
           dupText: duplicateText, dupType: duplicateType, project,
@@ -1195,12 +1195,13 @@ class KnowledgeOperationsImpl implements KnowledgeOperations {
     }
 
     try {
-      await this.client.query(`
+      const deletion = await this.client.query(`
         MATCH (e:Entity { text: $text, type: $type }), (canon:Entity {text:$canonText,type:$canonType})
         WHERE coalesce(e.scope,-1)=$project AND coalesce(canon.scope,-1)=$project AND NOT (e)--()
         SET canon.sampleIds=${sources('coalesce(canon.sampleIds,[]) + coalesce(e.sampleIds,[])')}
-        DETACH DELETE e
+        DELETE e RETURN true AS deleted
       `, { params: { text: duplicateText, type: duplicateType, project, canonText: canonicalText, canonType: canonicalType } });
+      if (!deletion.data.length) throw new Error('Duplicate still connected or entity changed during merge');
     } catch (error) {
       const message = toErrorMessage(error);
       logger.error(`mergeEntities ${mergeLabel}: transfers succeeded but deleting the duplicate failed: ${message}`);

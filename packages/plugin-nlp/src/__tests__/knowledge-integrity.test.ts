@@ -83,6 +83,8 @@ it('retains structured turn identity and distinguishes unknown time from ingesti
     { id: 'one', text: 'Plan uses Quartz.', speaker: 'Lee' },
   ], source: 'minutes', project: 'east', resolve: false, extractor });
   expect(result.unknownTimeTurns).toEqual(['one']);
+  expect(result.outcomes).toHaveLength(6);
+  expect(result.outcomes?.every(row => row.turnId === 'one' && row.stored)).toBe(true);
   const facts = await ops.getRelationships({ project: 'east' });
   expect(facts).toHaveLength(3);
   for (const fact of facts) expect(fact).toMatchObject({

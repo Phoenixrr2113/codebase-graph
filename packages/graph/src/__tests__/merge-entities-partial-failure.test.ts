@@ -44,7 +44,7 @@ type TransferStep = 'outgoing' | 'incoming' | 'about' | 'existence' | 'delete' |
  * substrings unique to each step's query in knowledge-operations.ts.
  */
 function classifyMergeCypher(cypher: string): TransferStep {
-  if (cypher.includes('DETACH DELETE e')) return 'delete';
+  if (cypher.includes('DELETE e RETURN true AS deleted')) return 'delete';
   // Matches both the upfront cardinality pre-check (count(DISTINCT dup)...)
   // and the pre-delete absence check (count(dup)...) - same RETURN shape,
   // whether or not DISTINCT is present.
@@ -55,7 +55,7 @@ function classifyMergeCypher(cypher: string): TransferStep {
   if (cypher.includes('(other:Entity)-[r:RELATES_TO]->(dup:Entity { text: $dupText, type: $dupType })')) {
     return 'incoming';
   }
-  if (cypher.includes('[a:ABOUT]->(target)')) return 'about';
+  if (cypher.includes('[a:ABOUT]-(target)')) return 'about';
   return 'unknown';
 }
 
@@ -104,7 +104,7 @@ function createFakeMergeClient(scenario: FakeMergeScenario = {}): {
         };
       }
       if (step === 'delete') {
-        return { data: [], metadata: [] };
+        return { data: [{ deleted: true }] as unknown as T[], metadata: [] };
       }
       // outgoing / incoming / about: an edge only actually moves when both
       // endpoints exist. If either is missing, the real MATCH finds nothing

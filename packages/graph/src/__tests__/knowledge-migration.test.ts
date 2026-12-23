@@ -27,3 +27,18 @@ it('upgrades the pair key in place and keeps legacy identities across two restar
     ]));
   }
 });
+
+it('keeps the old uniqueness guarantee if two legacy keys share one id', async () => {
+  const legacy = await createClient({ driver: 'falkordblite', databasePath: process.cwd() + '/mixed' });
+  try {
+    await legacy.query("CREATE (:Entity {text:'One',type:'Decision',id:'dup'}),(:Entity {text:'Two',type:'Decision',id:'dup'})");
+    await legacy.query('CREATE INDEX FOR (e:Entity) ON (e.text,e.type)');
+    await legacy.graph!.constraintCreate(ConstraintType.UNIQUE, EntityType.NODE, 'Entity', 'text', 'type');
+    await expect(legacy.ensureIndexes()).rejects.toThrow(/id.*retained/i);
+    expect((await legacy.roQuery('CALL db.constraints()')).data).toEqual(expect.arrayContaining([
+      expect.objectContaining({ properties: ['text','type'], status: 'OPERATIONAL' }),
+    ]));
+  } finally {
+    await legacy.close();
+  }
+});
