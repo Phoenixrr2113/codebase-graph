@@ -44,7 +44,7 @@ export { registerDriver, createDriver, getRegisteredDrivers, type DriverFactory 
 import './drivers/index';
 
 // Operations exports
-export { createOperations, type GraphOperations, type VectorSearchResult } from './operations';
+export { codePathFilter, createOperations, type GraphOperations, type VectorSearchResult } from './operations';
 
 // Query exports
 export {
@@ -100,7 +100,7 @@ export { createOwnershipQuery, type OwnershipQuery } from './ownership-queries';
 
 // Knowledge graph exports (NLC merger)
 export {
-  createKnowledgeOperations,
+  createKnowledgeOperations, deriveEntityId, sources as knowledgeSources, type EntityFilter, type RelationshipFilter, type ImportResult,
   type KnowledgeOperations,
   type KnowledgeEntity,
   type KnowledgeRelationship,

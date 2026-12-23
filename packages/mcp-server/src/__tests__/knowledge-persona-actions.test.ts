@@ -18,7 +18,8 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 
 // --- Mock the tools/knowledge handler map ---------------------------------
 
-vi.mock('../tools/knowledge', () => ({
+vi.mock('../tools/knowledge', async (importOriginal) => ({
+  ...await importOriginal<typeof import('../tools/knowledge')>(),
   knowledgeHandlers: {
     store_entity: vi.fn(),
     store_relationship: vi.fn(),

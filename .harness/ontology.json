@@ -1,6 +1,6 @@
 {
   "version": 2,
-  "about": "Red Pushpin public product and package compatibility",
+  "about": "Red Pushpin product, package compatibility and knowledge integrity",
   "groups": [
     "Project"
   ],
@@ -29,8 +29,8 @@
         "on": "2026-12-23",
         "by": "script",
         "sources": {
-          "contract.md": "cb496ca9f9a2",
-          "README.md": "f8716d9b8bc6",
+          "contract.md": "f11aa1a605ff",
+          "README.md": "ef4501e92235",
           "apps/web/app/layout.tsx": "048eeaaccfef",
           "apps/web/components/landing/hero-section.tsx": "c437014d6173",
           "apps/web/components/landing/platform-section.tsx": "0f81adbf0a9a"
@@ -60,7 +60,8 @@
         "packages/graph/src/drivers/falkordblite.ts",
         "packages/graph/src/drivers/embedded-owner-lease.ts",
         "packages/graph/src/drivers/falkordb-shared.ts",
-        "packages/graph/src/__tests__/falkordblite.test.ts"
+        "packages/graph/src/__tests__/falkordblite.test.ts",
+        "packages/npm-package/README.md"
       ],
       "relations": [
         {
@@ -75,23 +76,24 @@
         "sources": {
           "packages/npm-package/package.json": "661a0ddadbb8",
           "packages/npm-package/lib/package-metadata.mjs": "a44e4b7dc478",
-          "packages/npm-package/build.mjs": "0cde7aebc985",
+          "packages/npm-package/build.mjs": "6e5a8f395a2b",
           "packages/mcp-server/package.json": "dd13df08a75c",
           "packages/plugin-nlp/package.json": "8e500f83bf86",
           "packages/api/package.json": "51c3d0528497",
           "packages/graph/src/client.ts": "266c4c8e0b72",
           "packages/graph/src/drivers/falkordb.ts": "8cc838d2f8f5",
           "packages/core/src/setup-status.ts": "aec28127843c",
-          "packages/core/src/indexer.ts": "6d9b87fc47df",
+          "packages/core/src/indexer.ts": "f2879f0c3bd3",
           "packages/mcp-server/src/tools/configureProjects.ts": "471f70d0e5a1",
-          "packages/mcp-server/src/tools/reindex.ts": "af1fc42ac103",
+          "packages/mcp-server/src/tools/reindex.ts": "94a132ef4f2e",
           "packages/graph/src/drivers/falkordblite.ts": "98e103689a9f",
           "packages/graph/src/drivers/embedded-owner-lease.ts": "61e14de8459a",
-          "packages/graph/src/drivers/falkordb-shared.ts": "471633f7abb6",
-          "packages/graph/src/__tests__/falkordblite.test.ts": "c315c045cf58"
+          "packages/graph/src/drivers/falkordb-shared.ts": "004ec2f219fe",
+          "packages/graph/src/__tests__/falkordblite.test.ts": "c315c045cf58",
+          "packages/npm-package/README.md": "7ad847e73f5d"
         },
         "meaning": "031bb2532656",
-        "structure": "626afb763717"
+        "structure": "54d8018aff15"
       }
     },
     {
@@ -129,7 +131,7 @@
           "patches/domutils@4.1.2.patch": "674680f3a727",
           "apps/web/package.json": "7de597312caf",
           "packages/core/package.json": "aa9198130084",
-          "packages/core/src/gitSync.ts": "daf65155d853",
+          "packages/core/src/gitSync.ts": "24e388bd1f1e",
           "packages/plugin-nlp/src/extractor.ts": "27d2c09d54dc",
           "packages/codegraph-tools/package.json": "88cbf5df1a5d",
           "packages/cli/package.json": "cfc2f23a1616",
@@ -172,7 +174,7 @@
           "scripts/release/audit-consumer-tree.mjs": "665885bbb0bb",
           "scripts/release/__tests__/audit-consumer-tree.test.ts": "2446e1a180a9",
           "scripts/release/smoke-package.mjs": "2750f47d2bc8",
-          "packages/npm-package/__tests__/package-metadata.test.ts": "d9e13e769f79",
+          "packages/npm-package/__tests__/package-metadata.test.ts": "bab0561370ff",
           ".github/workflows/release.yml": "587ddec87550",
           "scripts/release/installed-package-smoke.mjs": "8575a86b4dc9",
           "scripts/release/__tests__/smoke-package.test.ts": "9a676663b7cc",
@@ -180,6 +182,201 @@
         },
         "meaning": "9bc337aaa539",
         "structure": "82b6a043a973"
+      }
+    },
+    {
+      "id": "knowledge",
+      "term": "Knowledge identity and assertions",
+      "group": "Project",
+      "meaning": "Validate each row and require confidence between zero and one. Append assertions atomically for directed pairs and types. Keep vector and entity writes atomic. Validate provenance. Retry a lost correction or invalidation race once. Preserve earlier invalidations. Replace one live version by unique ID in the write. Only the last correction counts. Merges move assertions with their own proof and original endpoints. Shared scope uses numeric -1. Check replacement keys before retiring old ones.",
+      "setBy": [
+        "contract.md",
+        "packages/graph/src/drivers/falkordb-shared.ts#ensureSchemaImpl",
+        "packages/graph/src/knowledge-operations.ts",
+        "packages/graph/src/__tests__/knowledge-integrity.test.ts",
+        "packages/graph/src/__tests__/knowledge-migration.test.ts",
+        "packages/plugin-nlp/src/extract-and-store.ts",
+        "packages/plugin-nlp/src/entity-resolution.ts",
+        "packages/plugin-nlp/src/conflict-resolution.ts",
+        "packages/plugin-nlp/src/__tests__/knowledge-integrity.test.ts",
+        "packages/core/src/documentIngestion.ts",
+        "packages/core/src/knowledgeService.ts",
+        "packages/graph/src/fact-timeline.ts",
+        "packages/graph/src/__tests__/fact-timeline.test.ts",
+        "packages/types/src/index.ts#knowledgeTime",
+        "packages/plugin-nlp/src/conversation.ts",
+        "packages/graph/README.md",
+        "packages/graph/src/__tests__/fact-model.ts",
+        "packages/graph/src/__tests__/merge-entities-partial-failure.test.ts",
+        "scripts/__tests__/embedded-sandbox.ts"
+      ],
+      "relations": [
+        {
+          "type": "depends-on",
+          "to": "product"
+        }
+      ],
+      "reviewed": null,
+      "verified": {
+        "on": "2026-12-23",
+        "by": "script",
+        "sources": {
+          "contract.md": "f11aa1a605ff",
+          "packages/graph/src/drivers/falkordb-shared.ts#ensureSchemaImpl": "004ec2f219fe",
+          "packages/graph/src/knowledge-operations.ts": "8f416a49830a",
+          "packages/graph/src/__tests__/knowledge-integrity.test.ts": "1f128226f8ae",
+          "packages/graph/src/__tests__/knowledge-migration.test.ts": "9bdd3cc0d90c",
+          "packages/plugin-nlp/src/extract-and-store.ts": "a1002c54386e",
+          "packages/plugin-nlp/src/entity-resolution.ts": "95bb838cd46c",
+          "packages/plugin-nlp/src/conflict-resolution.ts": "8b00ddec7822",
+          "packages/plugin-nlp/src/__tests__/knowledge-integrity.test.ts": "34975fe525b5",
+          "packages/core/src/documentIngestion.ts": "1a10369eafbf",
+          "packages/core/src/knowledgeService.ts": "f854ccbdf0bb",
+          "packages/graph/src/fact-timeline.ts": "d646a555bb1e",
+          "packages/graph/src/__tests__/fact-timeline.test.ts": "6f00a57af6b2",
+          "packages/types/src/index.ts#knowledgeTime": "68574113b309",
+          "packages/plugin-nlp/src/conversation.ts": "3d55c06d038b",
+          "packages/graph/README.md": "2afabafdb92b",
+          "packages/graph/src/__tests__/fact-model.ts": "a82fe5d471c9",
+          "packages/graph/src/__tests__/merge-entities-partial-failure.test.ts": "dce7631e540a",
+          "scripts/__tests__/embedded-sandbox.ts": "82f99511a11a"
+        },
+        "meaning": "43755ff79874",
+        "structure": "e767d3aff078"
+      }
+    },
+    {
+      "id": "knowledge-reads",
+      "term": "Knowledge recall and search",
+      "group": "Project",
+      "meaning": "Remove replaced versions before selecting the latest start, filtering proof and paging. Explicit ends, invalidations and deadlines leave gaps. History includes replaced records. Each answer and supporting proof identifies its own version and attribution. Matching link-only reads include bridges and pending counts. Project reads include shared knowledge. Apply filters together or refuse. Maintenance accepts only supported global options. Keep offline text search. Typed recall refreshes returned identities. Query reads without refreshing. Speaker evidence comes from the mention. MCP replies use short correction IDs, counted pages and optional full details.",
+      "setBy": [
+        "CLAUDE.md",
+        "packages/mcp-server/src/personas/knowledge.ts",
+        "packages/mcp-server/src/personas/search.ts",
+        "packages/mcp-server/src/tools/knowledge.ts",
+        "packages/mcp-server/src/tools/searchCode.ts",
+        "packages/mcp-server/src/__tests__/knowledge-integrity.test.ts",
+        "packages/core/src/unifiedSearch.ts",
+        "packages/core/src/enrichedSearchV2.ts",
+        "packages/core/src/cotSearch.ts",
+        "packages/core/src/__tests__/knowledge-integrity-search.test.ts",
+        "packages/core/src/services/graph-data-service.ts",
+        "packages/core/src/services/helpers.ts",
+        "packages/core/src/services/search-service.ts",
+        "packages/graph/src/queries.ts",
+        "packages/api/src/routes/natural.ts",
+        "packages/api/src/routes/profile.ts",
+        "packages/api/src/routes/search.ts",
+        "packages/dashboard/src/lib/graph-window.ts",
+        "packages/dashboard/src/components/dashboard/query-panel.tsx",
+        "packages/dashboard/src/components/dashboard/search-panel.tsx",
+        "packages/graph/src/fact-timeline.ts",
+        "packages/graph/src/__tests__/search-facts.test.ts",
+        "packages/mcp-server/src/knowledge-reply.ts",
+        "packages/mcp-server/src/server.ts"
+      ],
+      "relations": [
+        {
+          "type": "depends-on",
+          "to": "knowledge"
+        }
+      ],
+      "reviewed": null,
+      "verified": {
+        "on": "2026-12-23",
+        "by": "script",
+        "sources": {
+          "CLAUDE.md": "89d9e144462e",
+          "packages/mcp-server/src/personas/knowledge.ts": "ecc9e8ce39bb",
+          "packages/mcp-server/src/personas/search.ts": "212f20864ef3",
+          "packages/mcp-server/src/tools/knowledge.ts": "956defd38d08",
+          "packages/mcp-server/src/tools/searchCode.ts": "e47d04517cc9",
+          "packages/mcp-server/src/__tests__/knowledge-integrity.test.ts": "4bca94b0abf9",
+          "packages/core/src/unifiedSearch.ts": "7644d40dc633",
+          "packages/core/src/enrichedSearchV2.ts": "5a4f47489db2",
+          "packages/core/src/cotSearch.ts": "4a78dc4dc43b",
+          "packages/core/src/__tests__/knowledge-integrity-search.test.ts": "b2657546a262",
+          "packages/core/src/services/graph-data-service.ts": "f63f7f4c9e39",
+          "packages/core/src/services/helpers.ts": "acde8d10914e",
+          "packages/core/src/services/search-service.ts": "4cc891100872",
+          "packages/graph/src/queries.ts": "f188a779ff37",
+          "packages/api/src/routes/natural.ts": "ce104934c633",
+          "packages/api/src/routes/profile.ts": "8943c67fd424",
+          "packages/api/src/routes/search.ts": "8257d1eeb9b9",
+          "packages/dashboard/src/lib/graph-window.ts": "b9e5f1b79fa3",
+          "packages/dashboard/src/components/dashboard/query-panel.tsx": "d81bf1d20adf",
+          "packages/dashboard/src/components/dashboard/search-panel.tsx": "02ef996c9b82",
+          "packages/graph/src/fact-timeline.ts": "d646a555bb1e",
+          "packages/graph/src/__tests__/search-facts.test.ts": "a15ca279d976",
+          "packages/mcp-server/src/knowledge-reply.ts": "e627973da5c8",
+          "packages/mcp-server/src/server.ts": "b73f482d737e"
+        },
+        "meaning": "b9a7f2863cec",
+        "structure": "6a07ffed1d1c"
+      }
+    },
+    {
+      "id": "knowledge-links",
+      "term": "Code links and Git history",
+      "group": "Project",
+      "meaning": "Store requested file or symbol links with a decision. Default to the head or sole active project. Retain unresolved targets through watcher deletion. Restore both ABOUT directions by key or unambiguous rename. Skip unchanged incremental refresh. Reject unreadable and oversized input, replace files in place and report file and Git errors. Require a known Rust receiver, respect shadowing and collect callers by declaration and warn about incomplete caller coverage. Report failed connections. Credit Git introductions only with declaration evidence. Advance the checkpoint after successful writes.",
+      "setBy": [
+        "packages/graph/src/operations.ts",
+        "packages/core/src/indexer.ts#indexProject",
+        "packages/core/src/gitSync.ts#syncGitHistory",
+        "packages/core/src/watchService.ts",
+        "packages/plugin-nlp/src/bridge-linker.ts",
+        "packages/cli/src/commands/link.ts",
+        "packages/mcp-server/src/personas/codebase.ts",
+        "packages/mcp-server/src/tools/reindex.ts",
+        "packages/core/src/__tests__/knowledge-integrity.test.ts",
+        "packages/mcp-server/src/__tests__/codebase.test.ts",
+        "packages/core/src/pipeline/pipeline.ts",
+        "packages/core/src/index.ts",
+        "packages/plugin-rust/src/index.ts",
+        "packages/types/src/plugin.ts",
+        "packages/graph/src/analysis-queries.ts",
+        "packages/mcp-server/src/tools/getContext.ts",
+        "packages/core/src/services/graph-data-service.ts#removeFileAndCleanupImpl",
+        "packages/core/src/__tests__/indexer-project-link-order.test.ts",
+        "packages/core/src/__tests__/indexer-single-file-preserves-file-node.test.ts",
+        "packages/plugin-rust/__tests__/calls-cross-file.test.ts"
+      ],
+      "relations": [
+        {
+          "type": "depends-on",
+          "to": "knowledge"
+        }
+      ],
+      "reviewed": null,
+      "verified": {
+        "on": "2026-12-23",
+        "by": "script",
+        "sources": {
+          "packages/graph/src/operations.ts": "7e3df8fd8daf",
+          "packages/core/src/indexer.ts#indexProject": "f2879f0c3bd3",
+          "packages/core/src/gitSync.ts#syncGitHistory": "24e388bd1f1e",
+          "packages/core/src/watchService.ts": "c1bbb5014d08",
+          "packages/plugin-nlp/src/bridge-linker.ts": "3c02d4923846",
+          "packages/cli/src/commands/link.ts": "31013d9d3c40",
+          "packages/mcp-server/src/personas/codebase.ts": "8f5bf426b9c0",
+          "packages/mcp-server/src/tools/reindex.ts": "94a132ef4f2e",
+          "packages/core/src/__tests__/knowledge-integrity.test.ts": "bc0c12410fb8",
+          "packages/mcp-server/src/__tests__/codebase.test.ts": "0bcc47d1749a",
+          "packages/core/src/pipeline/pipeline.ts": "0fef76d93f71",
+          "packages/core/src/index.ts": "a7f4f63afbfb",
+          "packages/plugin-rust/src/index.ts": "be7b3eb59e11",
+          "packages/types/src/plugin.ts": "dc0d367359a0",
+          "packages/graph/src/analysis-queries.ts": "d371dd54eeee",
+          "packages/mcp-server/src/tools/getContext.ts": "3521c9dcad54",
+          "packages/core/src/services/graph-data-service.ts#removeFileAndCleanupImpl": "f63f7f4c9e39",
+          "packages/core/src/__tests__/indexer-project-link-order.test.ts": "0da7cc07f63b",
+          "packages/core/src/__tests__/indexer-single-file-preserves-file-node.test.ts": "2d89f134e048",
+          "packages/plugin-rust/__tests__/calls-cross-file.test.ts": "8eef849fd046"
+        },
+        "meaning": "7efe2c35f8b4",
+        "structure": "4d40ea595e3a"
       }
     }
   ],

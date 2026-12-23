@@ -61,3 +61,7 @@ Driver and embedding defaults are resolved by the shared runtime. See the [root 
 - User-supplied limits are validated or bounded per action.
 - Repository-wide analysis requires an active absolute project path.
 - Ownership `pathPrefix` values must remain project-relative and cannot traverse with `..` segments.
+
+## Knowledge and indexing
+
+Use `project` for entity writes, `headProject` and `tailProject` for endpoints. Omission means shared on writes. Reads span projects unless filtered. A project filter includes shared knowledge and grants no permissions. Combine source, type, text and time filters before limiting results. Filtered typed recall refreshes matching identities only. Explicit history marks withdrawn errors. A bounded replacement leaves a gap after its end until another fact starts. Use `query` for read-only Cypher. Speaker results describe mentions only. Run incremental reindex for new files and commits because the watcher follows known files.

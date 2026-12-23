@@ -13,7 +13,7 @@ const logger = createLogger({ namespace: 'MCP:Tool:SearchCode' });
 
 export interface SearchCodeInput {
   query: string;
-  scope?: string;
+  project?: string; scope?: string;
   limit?: number;
   /** Search scope: 'code' (default), 'knowledge', or 'all' */
   searchScope?: 'code' | 'knowledge' | 'all';
@@ -45,6 +45,7 @@ export const searchCodeToolDefinition: ToolDefinition = {
         type: 'string',
         description: 'Search query — a name, keyword, or description',
       },
+      project: { type: 'string', description: 'Filter knowledge to a project plus shared entities. Paths filter code only.' },
       scope: {
         type: 'string',
         description: 'Limit search to a path prefix (optional)',
@@ -94,7 +95,8 @@ export async function searchCode(input: SearchCodeInput): Promise<SearchCodeOutp
         limit: input.limit ?? 20,
         searchScope: searchScope === 'code' ? 'all' : searchScope,
       };
-      if (input.scope) opts.scope = input.scope;
+      if (input.project) opts.project = input.project;
+      if (input.scope && input.scope !== 'all') opts.scope = input.scope;
       const result = await cotSearch(rawQuery, client, opts);
       return {
         results: result.results,
@@ -113,7 +115,8 @@ export async function searchCode(input: SearchCodeInput): Promise<SearchCodeOutp
         limit: input.limit ?? 20,
         searchScope,
       };
-      if (input.scope) opts.scope = input.scope;
+      if (input.project) opts.project = input.project;
+      if (input.scope && input.scope !== 'all') opts.scope = input.scope;
       const result = await unifiedSearch(rawQuery, client, opts);
       return {
         results: result.results,
@@ -124,7 +127,8 @@ export async function searchCode(input: SearchCodeInput): Promise<SearchCodeOutp
     }
 
     // Default: code-only search
-    const opts: { limit: number; scope?: string } = { limit: input.limit ?? 20 };
+    const opts: { limit: number; project?: string; scope?: string } = { limit: input.limit ?? 20 };
+    if (input.project) opts.project = input.project;
     if (input.scope) opts.scope = input.scope;
 
     const result = await codeGraphService.search(rawQuery, opts);

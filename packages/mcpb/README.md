@@ -9,3 +9,7 @@ The server currently exposes five grouped tools: `analyze`, `codebase`, `knowled
 The desktop bundle uses structural-only embeddings and an external FalkorDB connection by default. It does not package the local Transformer model or embedded FalkorDBLite platform binaries.
 
 The root `build:mcpb` script builds the server and bundle, validates the generated directory, and packs the extension.
+
+## Knowledge and indexing
+
+The bundled tools accept project filters including shared knowledge. These filters do not control access. Typed recall refreshes relevance. Use `query` for read-only Cypher. The watcher follows known files. Run incremental reindex for new files or commits. See the [knowledge changes](../../README.md#changes-since-010) before opening an older graph.

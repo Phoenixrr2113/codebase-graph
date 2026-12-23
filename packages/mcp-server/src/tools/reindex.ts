@@ -88,7 +88,7 @@ export interface ReindexOutput {
 // Tool definition for MCP
 export const reindexToolDefinition: ToolDefinition = {
   name: 'trigger_reindex',
-  description: 'Trigger a reindex of the codebase. Supports incremental (changed files only) or full mode. If no scope is specified, re-indexes all active projects.',
+  description: 'Trigger a reindex of the codebase. The watcher follows known files. Run incremental reindex for new files or commits. Full reindex restores ABOUT links by symbol ID or file path and reports unresolved links. If no scope is specified, re-indexes all active projects.',
   inputSchema: {
     type: 'object',
     properties: {
@@ -156,7 +156,7 @@ export async function triggerReindex(input: ReindexInput): Promise<ReindexOutput
       if (scopeStat.isFile()) {
         // Single file reindex
         logger.info(`Re-indexing single file: ${input.scope}`);
-        const result = await indexSingleFile(input.scope);
+        const result = await indexSingleFile(input.scope, undefined, undefined, undefined, { force: input.mode === 'full' });
 
         return {
           success: result.success,
@@ -229,6 +229,7 @@ export async function triggerReindex(input: ReindexInput): Promise<ReindexOutput
 
     logger.info(`Re-indexing ${activePaths.length} active project(s) (mode: ${input.mode})`);
 
+    let success = true;
     let totalFiles = 0;
     let totalEntities = 0;
 
@@ -242,6 +243,7 @@ export async function triggerReindex(input: ReindexInput): Promise<ReindexOutput
           ...(input.historyMaxCommits !== undefined && { historyMaxCommits: input.historyMaxCommits }),
           ...(input.concurrency != null && { concurrency: input.concurrency }),
         });
+        success &&= result.success;
         totalFiles += result.stats.files;
         totalEntities += result.stats.entities;
         errors.push(...result.errorMessages);
@@ -249,6 +251,7 @@ export async function triggerReindex(input: ReindexInput): Promise<ReindexOutput
         totalGitCommits += result.stats.commitsProcessed ?? 0;
         totalGitEdges += result.stats.gitEdges ?? 0;
       } catch (err) {
+        success = false;
         const msg = `Failed to index ${rootPath}: ${err instanceof Error ? err.message : err}`;
         errors.push(msg);
         logger.error(msg);
@@ -256,7 +259,7 @@ export async function triggerReindex(input: ReindexInput): Promise<ReindexOutput
     }
 
     return {
-      success: true,
+      success,
       filesProcessed: totalFiles,
       symbolsUpdated: totalEntities,
       gitCommitsSynced: totalGitCommits,

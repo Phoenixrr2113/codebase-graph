@@ -463,19 +463,14 @@ const CYPHER = {
     RETURN r
   `,
 
-  // Export edge operations. Canonical endpoint ids take priority. symbolKind
-  // disambiguates declaration merging only on the legacy name/path fallback.
-  CREATE_EXPORTS_EDGE: `
-    MATCH (f:File)
-    WHERE ($fromId IS NOT NULL AND f.id = $fromId) OR ($fromId IS NULL AND f.filePath = $filePath)
-    MATCH (symbol)
-    WHERE ($toId IS NOT NULL AND symbol.id = $toId) OR
-      ($toId IS NULL AND symbol.name = $symbolName AND symbol.filePath = $filePath AND labels(symbol)[0] = $symbolKind)
-    MERGE (f)-[r:EXPORTS]->(symbol)
-    SET r.asName = $asName,
-        r.isDefault = $isDefault
-    RETURN r
-  `,
+  CREATE_EXPORTS_EDGE(kind:ExportableSymbolKind, ids:{fromId?:string|undefined;toId?:string|undefined}):string {
+    if (!SYMBOL_LABELS.some(label=>label===kind)) throw new Error('Unsupported export kind');
+    const file=ids.fromId!=null ? 'id:$fromId' : 'filePath:$filePath';
+    const symbol=ids.toId!=null ? 'id:$toId' : 'name:$symbolName,filePath:$filePath';
+    return `MATCH (f:File {${file}}), (symbol:${kind} {${symbol}})
+      MERGE (f)-[r:EXPORTS]->(symbol)
+      SET r.asName=$asName,r.isDefault=$isDefault RETURN r`;
+  },
 
   GET_FILE_EXPORTS: `
     MATCH (f:File {filePath: $filePath})-[r:EXPORTS]->(symbol)
@@ -1391,10 +1386,10 @@ export interface GraphOperations {
   /** Recompute persisted global degree and File symbolCount after structural writes. */
   recomputeGraphDegrees(): Promise<void>;
 
-  batchUpsert(entities: ParsedFileEntities): Promise<void>;
+  batchUpsert(entities: ParsedFileEntities, replace?: boolean): Promise<void>;
 
   /** Batch upsert multiple files' entities using UNWIND (much fewer Cypher round trips) */
-  batchUpsertBulk(entitiesList: ParsedFileEntities[]): Promise<void>;
+  batchUpsertBulk(entitiesList: ParsedFileEntities[], replace?: boolean): Promise<void>;
 
   /** Batch CREATE (no MERGE) — use after clearAll() for full reindex. Much faster than MERGE. */
   batchCreateBulk(entitiesList: ParsedFileEntities[]): Promise<void>;
@@ -1417,7 +1412,7 @@ export interface GraphOperations {
   upsertProject(project: ProjectEntity): Promise<void>;
   getProjects(): Promise<ProjectEntity[]>;
   getProjectByRoot(rootPath: string): Promise<ProjectEntity | null>;
-  deleteProject(projectId: string): Promise<void>;
+  deleteProject(projectId: string, preserveLinks?: boolean): Promise<void>;
   linkProjectFile(projectId: string, filePath: string): Promise<void>;
 
   /** Get all file paths and hashes for a project (for incremental indexing) */
@@ -1433,8 +1428,8 @@ export interface GraphOperations {
     complexityDelta?: number
   ): Promise<void>;
 
-  /** Create INTRODUCED_IN edges from all entities in a file to a commit */
-  createIntroducedInEdgesForFile(filePath: string, commitHash: string): Promise<number>;
+  /** Attribute only declarations proven new in this file */
+  createIntroducedInEdgesForFile(filePath: string, commitHash: string, symbolIds?: string[]): Promise<number>;
 
   /** Create DELETED_IN edges from all entities in a file to a commit */
   createDeletedInEdgesForFile(filePath: string, commitHash: string): Promise<number>;
@@ -1455,7 +1450,15 @@ export interface GraphOperations {
     nodeType: SymbolLabel,
     embedding: number[],
     limit?: number,
+    paths?: string[],
   ): Promise<VectorSearchResult[]>;
+}
+
+/** Use the same path boundaries for scoped vector, text and bridge searches. */
+export function codePathFilter(node: 'node' | 't' | 'n'): string {
+  return `any(p IN $paths WHERE CASE WHEN p STARTS WITH '/' THEN
+    ${node}.filePath = p OR ${node}.filePath STARTS WITH CASE WHEN p ENDS WITH '/' THEN p ELSE p + '/' END
+    ELSE ('/' + ${node}.filePath + '/') CONTAINS ('/' + CASE WHEN p ENDS WITH '/' THEN p ELSE p + '/' END) END)`;
 }
 
 /** Result from vector similarity search */
@@ -1619,7 +1622,7 @@ class GraphOperationsImpl implements GraphOperations {
     symbolKind: ExportableSymbolKind,
     props: { asName?: string | undefined; isDefault?: boolean | undefined; fromId?: string | undefined; toId?: string | undefined } = {},
   ): Promise<void> {
-    await this.client.query(CYPHER.CREATE_EXPORTS_EDGE, {
+    await this.client.query(CYPHER.CREATE_EXPORTS_EDGE(symbolKind,props), {
       params: {
         fromId: props.fromId ?? null,
         toId: props.toId ?? null,
@@ -1828,9 +1831,10 @@ class GraphOperationsImpl implements GraphOperations {
   }
 
   @trace()
-  async batchUpsert(entities: ParsedFileEntities): Promise<void> {
+  async batchUpsert(entities: ParsedFileEntities, replace = false): Promise<void> {
     // Upsert file first (parent node for CONTAINS edges)
     await this.upsertFile(entities.file);
+    if (replace) await this.removeFileContents(entities.file.path);
 
     // Upsert all entity types in parallel as they all connect to the file
     await Promise.all([
@@ -1973,7 +1977,7 @@ class GraphOperationsImpl implements GraphOperations {
   // ---- UNWIND Bulk Operations (PERF.2) ----
 
   @trace()
-  async batchUpsertBulk(entitiesList: ParsedFileEntities[]): Promise<void> {
+  async batchUpsertBulk(entitiesList: ParsedFileEntities[], replace = false): Promise<void> {
     if (entitiesList.length === 0) return;
 
     // Collect all entities by type across all files
@@ -1997,6 +2001,7 @@ class GraphOperationsImpl implements GraphOperations {
 
     // Upsert files first (parent nodes for CONTAINS edges)
     if (files.length > 0) await chunkedQuery(CYPHER.BATCH_UPSERT_FILES, files);
+    if (replace) await Promise.all(entitiesList.map(e => this.removeFileContents(e.file.path)));
 
     // Upsert all entity types sequentially with sub-chunking
     if (functions.length > 0) await chunkedQuery(CYPHER.BATCH_UPSERT_FUNCTIONS, functions);
@@ -2189,13 +2194,11 @@ class GraphOperationsImpl implements GraphOperations {
       );
     }
 
-    // EXPORTS edges (File → exported symbol). Same MATCH + label-predicate
-    // shape as CYPHER.CREATE_EXPORTS_EDGE, see that template for why
-    // symbolKind is required.
+    // File → exported symbol.
     const exportsEdges: ExportsEdgeDescriptor[] = entitiesList.flatMap(e => e.exportsEdges);
     for (const e of exportsEdges) {
       await safeEdge(
-        CYPHER.CREATE_EXPORTS_EDGE,
+        CYPHER.CREATE_EXPORTS_EDGE(e.symbolKind,e),
         {
           fromId: e.fromId ?? null,
           toId: e.toId ?? null,
@@ -2444,13 +2447,11 @@ class GraphOperationsImpl implements GraphOperations {
       );
     }
 
-    // EXPORTS edges (File → exported symbol). Same MATCH + label-predicate
-    // shape as CYPHER.CREATE_EXPORTS_EDGE, see that template for why
-    // symbolKind is required.
+    // File → exported symbol.
     const exportsEdges: ExportsEdgeDescriptor[] = entitiesList.flatMap(e => e.exportsEdges);
     for (const e of exportsEdges) {
       await safeEdge(
-        CYPHER.CREATE_EXPORTS_EDGE,
+        CYPHER.CREATE_EXPORTS_EDGE(e.symbolKind,e),
         {
           fromId: e.fromId ?? null,
           toId: e.toId ?? null,
@@ -2698,9 +2699,11 @@ class GraphOperationsImpl implements GraphOperations {
   }
 
   @trace()
-  async deleteProject(projectId: string): Promise<void> {
+  async deleteProject(projectId: string, preserveLinks?: boolean): Promise<void> {
     await this.reconcileFileStubs(null);
-    await this.client.query(CYPHER.DELETE_PROJECT, { params: { id: projectId } });
+    await this.client.query(preserveLinks
+      ? 'MATCH (owned) WHERE owned.projectId=$id AND NOT owned:PendingAbout AND NOT owned:Project DETACH DELETE owned'
+      : CYPHER.DELETE_PROJECT, { params: { id: projectId } });
   }
 
   @trace()
@@ -2750,37 +2753,28 @@ class GraphOperationsImpl implements GraphOperations {
   }
 
   @trace()
-  async createIntroducedInEdgesForFile(filePath: string, commitHash: string): Promise<number> {
-    const params = { filePath, commitHash };
-    try {
-      await this.client.query(
-        `MATCH (f:File {filePath: $filePath})-[:CONTAINS]->(e)
-         MATCH (c:Commit {hash: $commitHash})
-         MERGE (e)-[:INTRODUCED_IN]->(c)`,
-        { params }
-      );
-      return 1;
-    } catch {
-      // No entities in this file — expected
-      return 0;
-    }
+  async createIntroducedInEdgesForFile(filePath: string, commitHash: string, symbolIds?: string[]): Promise<number> {
+    if (!symbolIds?.length) return 0;
+    const result = await this.client.query<{ count: number }>(
+      `MATCH (f:File {filePath: $filePath})-[:CONTAINS]->(e)
+       WHERE e.id IN $symbolIds
+       MATCH (c:Commit {hash: $commitHash})
+       MERGE (e)-[:INTRODUCED_IN]->(c) RETURN count(e) AS count`,
+      { params: { filePath, commitHash, symbolIds } },
+    );
+    return result.data[0]?.count ?? 0;
   }
 
   @trace()
   async createDeletedInEdgesForFile(filePath: string, commitHash: string): Promise<number> {
     const params = { filePath, commitHash };
-    try {
-      await this.client.query(
-        `MATCH (f:File {filePath: $filePath})-[:CONTAINS]->(e)
-         MATCH (c:Commit {hash: $commitHash})
-         MERGE (e)-[:DELETED_IN]->(c)`,
-        { params }
-      );
-      return 1;
-    } catch {
-      // No entities in this file — expected
-      return 0;
-    }
+    const result = await this.client.query<{ count: number }>(
+      `MATCH (f:File {filePath: $filePath})-[:CONTAINS]->(e)
+       MATCH (c:Commit {hash: $commitHash})
+       MERGE (e)-[:DELETED_IN]->(c) RETURN count(e) AS count`,
+      { params },
+    );
+    return result.data[0]?.count ?? 0;
   }
 
   @trace()
@@ -2824,6 +2818,7 @@ class GraphOperationsImpl implements GraphOperations {
     nodeType: SymbolLabel,
     embedding: number[],
     limit: number = 10,
+    paths: string[] = [],
   ): Promise<VectorSearchResult[]> {
     // Validate nodeType against allowlist — Cypher doesn't support parameterized labels
     // SYMBOL_LABELS is the shared source of truth (packages/types/src/labels.ts).
@@ -2837,9 +2832,12 @@ class GraphOperationsImpl implements GraphOperations {
     const startLineExpr = nodeType === 'Variable' ? 'node.line' : 'node.startLine';
     const startLineReturn = nodeType === 'File' ? '' : `, ${startLineExpr} AS startLine`;
 
+    const candidates = paths.length
+      ? `MATCH (node:${nodeType}) WHERE node.embedding IS NOT NULL AND ${codePathFilter('node')}
+         WITH node, vec.cosineDistance(node.embedding, vecf32($queryVec)) AS score ORDER BY score LIMIT $k`
+      : `CALL db.idx.vector.queryNodes('${nodeType}', 'embedding', $k, vecf32($queryVec)) YIELD node, score`;
     const cypher = `
-      CALL db.idx.vector.queryNodes('${nodeType}', 'embedding', $k, vecf32($queryVec))
-      YIELD node, score
+      ${candidates}
       RETURN node.id AS id, node.name AS name, ${filePathExpr} AS filePath${startLineReturn}, score,
              node.endLine AS endLine,
              node.complexity AS complexity,
@@ -2858,7 +2856,7 @@ class GraphOperationsImpl implements GraphOperations {
     let result: { data: Array<Record<string, unknown>> };
     try {
       result = await this.client.roQuery<Record<string, unknown>>(cypher, {
-        params: { queryVec: embedding, k: limit },
+        params: { queryVec: embedding, k: limit, ...(paths.length ? { paths } : {}) },
       });
     } catch (error) {
       // A missing vector index is an expected, benign state on a fresh graph.

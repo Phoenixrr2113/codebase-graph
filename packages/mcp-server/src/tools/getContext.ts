@@ -39,6 +39,7 @@ export interface RelatedEntity {
 }
 
 export interface GetContextOutput {
+  caveat?: string;
   entity?: EntityContext | undefined;
   file?: {
     path: string;
@@ -158,7 +159,7 @@ export async function getContext(input: GetContextInput): Promise<GetContextOutp
       // Find symbol via direct Cypher lookup
       const fileFilter = input.file ? 'AND n.filePath CONTAINS $file' : '';
       const findResult = await codeGraphService.executeReadQuery(
-        `MATCH (n) WHERE n.name = $name ${fileFilter} AND (n:Function OR n:Class OR n:Interface OR n:Component OR n:Type) RETURN n.name AS name, labels(n)[0] AS kind, n.filePath AS file, n.startLine AS line, n.endLine AS endLine, n.complexity AS complexity LIMIT 1`,
+        `MATCH (n) WHERE n.name = $name ${fileFilter} AND (n:Function OR n:Class OR n:Interface OR n:Component OR n:Type) RETURN id(n) AS nodeId, n.name AS name, labels(n)[0] AS kind, n.filePath AS file, n.startLine AS line, n.endLine AS endLine, n.complexity AS complexity LIMIT 1`,
         { name: input.symbol, ...(input.file ? { file: input.file } : {}) },
       );
 
@@ -184,8 +185,8 @@ export async function getContext(input: GetContextInput): Promise<GetContextOutp
       if (input.includeRelationships) {
         try {
           const callersResult = await codeGraphService.executeReadQuery(
-            `MATCH (caller)-[:CALLS]->(target) WHERE target.name = $name RETURN caller.name AS name, labels(caller)[0] AS type, caller.filePath AS filePath LIMIT 20`,
-            { name: input.symbol },
+            `MATCH (caller)-[:CALLS]->(target) WHERE id(target) = $nodeId RETURN caller.name AS name, labels(caller)[0] AS type, caller.filePath AS filePath LIMIT 20`,
+            { nodeId: sym.nodeId },
           );
           for (const row of callersResult.results as Record<string, unknown>[]) {
             const fp = (row.filePath as string) || '';
@@ -199,8 +200,8 @@ export async function getContext(input: GetContextInput): Promise<GetContextOutp
           }
 
           const callsResult = await codeGraphService.executeReadQuery(
-            `MATCH (source)-[:CALLS]->(target) WHERE source.name = $name RETURN target.name AS name, labels(target)[0] AS type, target.filePath AS filePath LIMIT 20`,
-            { name: input.symbol },
+            `MATCH (source)-[:CALLS]->(target) WHERE id(source) = $nodeId RETURN target.name AS name, labels(target)[0] AS type, target.filePath AS filePath LIMIT 20`,
+            { nodeId: sym.nodeId },
           );
           for (const row of callsResult.results as Record<string, unknown>[]) {
             const fp = (row.filePath as string) || '';
@@ -212,12 +213,14 @@ export async function getContext(input: GetContextInput): Promise<GetContextOutp
               filePath: fp,
             });
           }
-        } catch {
-          // Graph queries may fail if graph is not available
+        } catch (error) {
+          return {entity,relationships,error:toErrorMessage(error),caveat:'Caller list may be incomplete.'};
         }
       }
 
-      return { entity, relationships };
+      return { entity, relationships, ...(input.includeRelationships && {
+        caveat:'Caller list may be incomplete. This name lookup shows up to 20 static matches. Use analyze call_hierarchy with a symbol ID for precision.',
+      }) };
     }
 
     return { relationships: [] };

@@ -1,3 +1,4 @@
+import { knowledgeTime } from '@codegraph/types';
 /**
  * Document Ingestion — Unified add() entry point
  *
@@ -20,6 +21,7 @@ const logger = createLogger({ namespace: 'DocumentIngestion' });
 // ============================================================================
 
 export interface AddOptions {
+  project?: string;
   /** Override auto-detection: 'file', 'url', or 'text' */
   inputType?: 'file' | 'url' | 'text';
   /** Chunking config */
@@ -45,6 +47,7 @@ export interface AddOptions {
 }
 
 export interface AddResult {
+  outcomes?: Array<{ chunk: number; stored: boolean; error?: string }>;
   /** Input type detected */
   inputType: 'file' | 'url' | 'text';
   /** Number of chunks processed */
@@ -239,6 +242,7 @@ export async function add(input: string, options?: AddOptions): Promise<AddResul
   // reuse it; otherwise fall back to the singleton. Skip when running through
   // a test extractor with no client (DI mode).
   const graphClient = extractor && !options?.client ? null : (options?.client ?? await getGraphClient());
+  const outcomes: NonNullable<AddResult['outcomes']> = [];
   let totalEntities = 0;
   let totalRelationships = 0;
 
@@ -256,6 +260,7 @@ export async function add(input: string, options?: AddOptions): Promise<AddResul
   // Propagate caller-provided source as sampleId so every entity created from
   // this add() call has a traceable, user-meaningful sampleId instead of an
   // opaque auto-generated one.
+  if (options?.project) config.project = options.project;
   if (options?.source) {
     config.sampleId = options.source;
   }
@@ -276,9 +281,13 @@ export async function add(input: string, options?: AddOptions): Promise<AddResul
       const result = extractor
         ? await extractor(chunk.text, ops, config)
         : await nlp.extractAndStore(chunk.text, ops!, config);
+      if ('outcomes' in result && Array.isArray(result.outcomes)) {
+        for (const row of result.outcomes) outcomes.push({ chunk: chunk.index, ...row });
+      }
       totalEntities += result.entities;
       totalRelationships += result.relationships;
     } catch (err) {
+      outcomes.push({ chunk: chunk.index, stored: false, error: toErrorMessage(err) });
       logger.warn(`Chunk ${chunk.index} extraction failed: ${toErrorMessage(err)}`);
       // Continue with remaining chunks
     }
@@ -288,7 +297,7 @@ export async function add(input: string, options?: AddOptions): Promise<AddResul
 
   return {
     inputType,
-    chunks: chunks.length,
+    chunks: chunks.length, ...(outcomes.length ? { outcomes } : {}),
     entities: totalEntities,
     relationships: totalRelationships,
     metadata,
@@ -313,18 +322,8 @@ function parseDocValidAt(metadata: Record<string, unknown>): number | null {
   for (const key of candidates) {
     const v = metadata[key];
     if (v == null) continue;
-    if (v instanceof Date) {
-      const ms = v.getTime();
-      if (!isNaN(ms)) return ms;
-    }
-    if (typeof v === 'string') {
-      const ms = new Date(v).getTime();
-      if (!isNaN(ms)) return ms;
-    }
-    if (typeof v === 'number' && Number.isFinite(v)) {
-      // Heuristic: 10-digit values are seconds, 13-digit are ms
-      return v < 1e12 ? v * 1000 : v;
-    }
+    if (v instanceof Date) return knowledgeTime(v.getTime());
+    return knowledgeTime(typeof v === 'number' && v < 1e12 ? v * 1000 : v);
   }
   return null;
 }

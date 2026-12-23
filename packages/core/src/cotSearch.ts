@@ -122,9 +122,9 @@ async function cotSearchImpl(
     });
 
     // Merge: deduplicate by name+type
-    const seen = new Set(allResults.map(r => `${r.name}:${r.type}`));
+    const seen = new Set(allResults.map(r => r.id ?? `${r.name}:${r.type}:${r.filePath}`));
     for (const r of nextPass.results) {
-      const key = `${r.name}:${r.type}`;
+      const key = r.id ?? `${r.name}:${r.type}:${r.filePath}`;
       if (!seen.has(key)) {
         allResults.push(r);
         seen.add(key);

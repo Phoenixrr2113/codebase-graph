@@ -19,7 +19,7 @@ export interface SearchPersonaInput {
   query?: string;
   file?: string;
   symbol?: string;
-  scope?: string;
+  project?: string; scope?: string;
   /**
    * Search across code only (default), knowledge entities only, or both
    * (RRF fusion). Forwarded to the underlying searchCode tool.
@@ -66,6 +66,7 @@ export const searchPersonaDefinition: ToolDefinition = {
         type: 'string',
         description: 'Symbol name (for context)',
       },
+      project: { type: 'string', description: 'Filter knowledge to a project plus shared entities. Paths filter code only.' },
       scope: {
         type: 'string',
         description: 'Path prefix to scope search',
@@ -111,10 +112,11 @@ export async function handleSearch(args: Record<string, unknown>): Promise<unkno
 
       const searchInput: {
         query: string;
-        scope?: string;
+        project?: string; scope?: string;
         searchScope?: 'code' | 'knowledge' | 'all';
         limit?: number;
       } = { query: input.query };
+      if (input.project) searchInput.project = input.project;
       if (input.scope) searchInput.scope = input.scope;
       if (input.searchScope) searchInput.searchScope = input.searchScope;
       if (input.limit) searchInput.limit = input.limit;

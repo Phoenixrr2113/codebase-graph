@@ -257,7 +257,7 @@ export function SearchPanel({ apiUrl, onHighlight, onSelectResult, workspace: co
               <Badge variant="outline" className="text-[10px] font-normal">
                 {r.nodeType}
               </Badge>
-              <span className="truncate text-sm font-medium">{r.name}</span>
+              <span className="truncate text-sm font-medium">{r.name}{typeof r.project === 'string' && r.project ? ` (${r.project})` : ''}</span>
             </div>
             {r.filePath && (
               <div className="mt-0.5 truncate text-xs text-muted-foreground">

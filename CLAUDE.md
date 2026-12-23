@@ -44,21 +44,25 @@ search({ action: "context", symbol: "enrichedSearchV2" })
 
 ### 2. `knowledge`: Knowledge graph (8 actions)
 
+Use `project` for scoped entities, `headProject` and `tailProject` for scoped endpoints. Omit each for shared identity. Project filters include shared knowledge and provide no access control. Typed recall refreshes relevance. Use `query` for read-only Cypher. Treat SAID as a mention and check evidence separately from confidence. The watcher follows known files. Run incremental reindex for new files or commits. See [knowledge changes](README.md#changes-since-010).
+
 | Action | Use When | Required Params |
 |--------|----------|-----------------|
-| `store` | Store entities, relationships, or extract facts from text | `text` |
+| `store` | Store entities, relationships, or extract facts from text | Entity text and type, typed endpoints and relationship type, or text with extract enabled |
 | `add` | Ingest a document (PDF, DOCX, HTML, CSV, URL, or raw text) | `input` |
-| `recall` | "What do I know about X?", with temporal and speaker queries | `text` |
+| `recall` | "What do I know about X?", with temporal and speaker queries | Subject or filters |
 | `query_knowledge` | Search entities by type, text, source, or fact meaning | (any filter) |
 | `ingest_conversation` | Ingest multi-turn conversation with speaker attribution | `text` |
 | `resolve_entities` | On-demand 3-tier entity deduplication | (none) |
 | `decay_and_prune` | Temporal maintenance: decay relevance, prune stale entities | (none) |
 | `get_knowledge_stats` | Memory statistics | (none) |
 
+Use `details: true` for full proof and IDs. Continue pages with `offset: nextOffset`. Correct a fact with `correction: true` and its `version` in `replaces`. A structured store can link its entity or head with `code: {project, path, symbol}`. The symbol is optional. Without a code project, the server uses the head project or the sole active project. Check pendingLinks on typed recall. Use the version from the intended source or its proof.
+
 **Recall parameters (all optional):**
 - `at`: ISO timestamp for point-in-time: "what was true on March 1st?"
 - `from` / `to`: time range: "what changed this week?"
-- `timeline: true`: full chronological history including superseded facts
+- `timeline: true`: paged chronological history including superseded facts
 - `minRelevance`: relevance-weighted search (0-1 threshold)
 - `speaker`: "what has Alice said?" (follows SAID relationships)
 - `includeHistory: true`: include invalidated/superseded facts
@@ -70,13 +74,13 @@ search({ action: "context", symbol: "enrichedSearchV2" })
 
 **Examples:**
 ```
-knowledge({ action: "store", text: "We decided to use JWT for auth because..." })
+knowledge({ action: "store", extract: true, text: "We decided to use JWT for auth because..." })
 knowledge({ action: "add", input: "/path/to/spec.pdf", source: "product-spec-v2" })
 knowledge({ action: "add", input: "https://docs.example.com/api", source: "api-docs" })
 knowledge({ action: "recall", text: "AuthModule", timeline: true })
 knowledge({ action: "recall", text: "payment system", at: "2026-03-01T00:00:00Z" })
 knowledge({ action: "recall", text: "decisions", from: "2026-03-01", to: "2026-03-31" })
-knowledge({ action: "recall", text: "anything", speaker: "Alice" })
+knowledge({ action: "recall", speaker: "Alice" })
 knowledge({ action: "recall", text: "hot topics", minRelevance: 0.7 })
 knowledge({ action: "query_knowledge", searchFacts: "who decided to use JWT?" })
 knowledge({ action: "query_knowledge", source: "meeting-2024-01-15" })

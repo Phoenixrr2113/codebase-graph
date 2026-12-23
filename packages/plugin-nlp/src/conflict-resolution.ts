@@ -3,19 +3,18 @@
  *
  * Detects when new facts contradict or supersede existing facts in the
  * knowledge graph. Uses LLM evaluation to determine if new information
- * invalidates prior information, then sets invalid_at on superseded edges.
+ * invalidates prior information, then sets expired_at on superseded edges.
  *
  * Based on the Graphiti temporal conflict resolution pattern:
  * 1. Before storing a new relationship, query for existing relationships
  *    between the same (or similar) entities.
  * 2. If candidates found, use LLM to evaluate contradiction.
- * 3. If contradiction detected, invalidate the old edge (set invalid_at).
+ * 3. If contradiction detected, invalidate the old edge (set expired_at).
  *
  * The bi-temporal schema already supports this:
  * - valid_at:   When the fact became true (set on creation)
- * - invalid_at: When the fact was superseded (set by conflict resolution)
+ * - expired_at: When the fact was superseded (set by conflict resolution)
  * - created_at: When the edge was inserted into the graph
- * - expired_at: When the edge record was logically deleted (admin action)
  */
 
 import { generateText, type LanguageModel } from 'ai';
@@ -158,7 +157,7 @@ async function evaluateContradiction(
  * Queries the knowledge graph for existing RELATES_TO edges between the same
  * entity pair (or with the same head entity and relationship type). If found,
  * uses LLM to evaluate contradiction. If contradiction detected, invalidates
- * the old edge by setting invalid_at.
+ * the old edge by setting expired_at.
  *
  * @param ops        - Knowledge graph operations instance
  * @param newRel     - The new relationship being stored
@@ -169,6 +168,8 @@ async function evaluateContradiction(
 export async function checkAndResolveConflicts(
   ops: KnowledgeOperations,
   newRel: {
+    headProject?: string | undefined;
+    tailProject?: string | undefined;
     headText: string;
     headType: string;
     tailText: string;
@@ -191,39 +192,18 @@ export async function checkAndResolveConflicts(
     return result;
   }
 
-  // Step 1: Find existing relationships between the same entity pair
-  // We look for any RELATES_TO edges where the head matches (by text)
-  const existingRels = await ops.getRelationships({
-    entityText: newRel.headText,
-    limit: maxCandidates * 2, // over-fetch then filter
+  const existing = await ops.getRelationships({
+    entityText: newRel.headText, entityType: newRel.headType, limit: 2147483647,
   });
-
-  // Filter to edges involving the same tail entity (by text)
-  const candidates = existingRels.filter(
-    (r) =>
-      r.tailText === newRel.tailText ||
-      // Also check reverse direction (tail as head)
-      (r.headText === newRel.tailText && r.tailText === newRel.headText),
-  );
-
-  // Also check: same relationship type even if different tail
-  // (e.g., "Alice LEADS X" then "Bob LEADS X" — same type, same entity involved)
-  const sameTypeRels = existingRels.filter(
-    (r) =>
-      r.relationType === newRel.type &&
-      r.headText !== newRel.headText, // different head = potential replacement
-  );
-
-  // Combine and deduplicate candidates
-  const allCandidates = [...candidates, ...sameTypeRels]
-    .slice(0, maxCandidates);
-  const seen = new Set<string>();
-  const uniqueCandidates = allCandidates.filter((c) => {
-    const key = `${c.headText}|${c.tailText}|${c.relationType}`;
-    if (seen.has(key)) return false;
-    seen.add(key);
-    return true;
-  });
+  const uniqueCandidates = existing.filter(r => {
+    const direct = r.headText === newRel.headText && r.headType === newRel.headType
+      && r.tailText === newRel.tailText && r.tailType === newRel.tailType
+      && (r.headProject ?? '') === (newRel.headProject ?? '') && (r.tailProject ?? '') === (newRel.tailProject ?? '');
+    const reverse = r.tailText === newRel.headText && r.tailType === newRel.headType
+      && r.headText === newRel.tailText && r.headType === newRel.tailType
+      && (r.tailProject ?? '') === (newRel.headProject ?? '') && (r.headProject ?? '') === (newRel.tailProject ?? '');
+    return (direct && (r.relationType !== newRel.type || (newRel.fact !== undefined && newRel.fact !== r.fact))) || reverse;
+  }).slice(0, maxCandidates);
 
   if (uniqueCandidates.length === 0) {
     logger.debug(`No existing relationships found for conflict check: ${newRel.headText} → ${newRel.tailText}`);
@@ -249,13 +229,14 @@ export async function checkAndResolveConflicts(
 
       // Step 3: Invalidate the old edge
       try {
-        await ops.invalidateRelationship(
+        const changed = await ops.invalidateRelationship(
           candidate.headText,
           candidate.headType,
           candidate.tailText,
           candidate.tailType,
-          candidate.relationType,
+          candidate.relationType, candidate.headProject, candidate.tailProject, candidate.fact, candidate.version,
         );
+        if (!changed) continue;
         result.invalidated++;
         result.details.push({
           headText: candidate.headText,

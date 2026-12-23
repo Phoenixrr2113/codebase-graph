@@ -244,7 +244,7 @@ describe('indexProject: Project node must exist before linkProjectFiles', () => 
     });
   });
 
-  it('re-upserts the Project node after deleteProject() during a full reindex, before linking files', async () => {
+  it('keeps the existing Project node during a full reindex', async () => {
     const existingProject: ProjectEntity = {
       id: randomUUID(),
       name: 'fixture',
@@ -264,18 +264,9 @@ describe('indexProject: Project node must exist before linkProjectFiles', () => 
     });
 
     expect(result.success).toBe(true);
-    expect(opsMocks.deleteProject).toHaveBeenCalledWith(existingProject.id);
-    expect(opsMocks.linkProjectFiles).toHaveBeenCalledTimes(1);
-
-    const deleteIdx = opsMocks.callOrder.findIndex((c) => c.startsWith('deleteProject:'));
-    const linkIdx = opsMocks.callOrder.findIndex((c) => c.startsWith('linkProjectFiles:'));
-    const upsertAfterDeleteIdx = opsMocks.callOrder.findIndex(
-      (c, i) => c.startsWith('upsertProject:') && i > deleteIdx,
-    );
-
-    expect(deleteIdx).toBeGreaterThanOrEqual(0);
-    expect(upsertAfterDeleteIdx).toBeGreaterThan(deleteIdx);
-    expect(upsertAfterDeleteIdx).toBeLessThan(linkIdx);
+    expect(opsMocks.deleteProject).not.toHaveBeenCalled();
+    expect(opsMocks.linkProjectFiles).toHaveBeenCalledWith(existingProject.id, expect.any(Array));
+    expect(opsMocks.upsertProject.mock.invocationCallOrder[0]!).toBeLessThan(opsMocks.linkProjectFiles.mock.invocationCallOrder[0]!);
   });
 
   it('persists git history coverage on the final Project upsert', async () => {

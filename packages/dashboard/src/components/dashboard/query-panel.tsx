@@ -387,10 +387,10 @@ export function QueryPanel({ apiUrl, workspaces: controlledWorkspaces, onWorkspa
               ) : (
                 <div className="space-y-1">
                   {(workspace.results as ResultItem[]).map((r, i) => (
-                    <div key={i} className="flex items-center gap-2 rounded-md border border-border/50 px-3 py-1.5 hover:bg-accent/30 transition-colors">
+                    <div key={asString(r.id) ?? i} className="flex items-center gap-2 rounded-md border border-border/50 px-3 py-1.5 hover:bg-accent/30 transition-colors">
                       <Badge variant="outline" className="text-[10px] shrink-0">{asString(r.nodeType) ?? r.type}</Badge>
                       {r.source && <Badge variant="outline" className="text-[9px] shrink-0 text-muted-foreground">{r.source}</Badge>}
-                      <span className="text-sm font-medium truncate">{r.name}</span>
+                      <span className="text-sm font-medium truncate">{r.name}{asString(r.project) ? ` (${asString(r.project)})` : ''}</span>
                       {r.filePath && (
                         <span className="ml-auto text-[10px] text-muted-foreground truncate max-w-[200px]">
                           {(r.filePath as string).replace(/^.*\/packages\//, '').replace(/^.*\/apps\//, '')}

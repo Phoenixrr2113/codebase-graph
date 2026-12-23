@@ -153,8 +153,11 @@ describe('falkordb-shared.ts ensureSchemaImpl label sets', () => {
       calls,
       query: vi.fn(async (cypher: string) => {
         calls.push(cypher);
-        return { data: [] };
+        return { data: cypher === 'CALL db.constraints()' ? [['text', 'type', 'scope'], ['id']].map(properties => ({
+      type: 'UNIQUE', label: 'Entity', properties, status: 'OPERATIONAL',
+    })) : [] };
       }),
+      constraintCreate: vi.fn(),
       roQuery: vi.fn().mockResolvedValue({ data: [] }),
     };
   }

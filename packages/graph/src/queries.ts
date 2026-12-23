@@ -125,7 +125,7 @@ function persistedNodeId(props: Record<string, unknown>, label?: DashboardNodeLa
   if (label === 'Entity') {
     const text = typeof props['text'] === 'string' ? props['text'] : '';
     const type = typeof props['type'] === 'string' ? props['type'] : '';
-    return deriveEntityId(text, type);
+    return deriveEntityId(text, type, typeof props['scope'] === 'string' ? props['scope'] : '');
   }
   throw new Error('Graph node is missing a persisted id');
 }
@@ -140,6 +140,7 @@ function nodeToGraphNode(node: Record<string, unknown>, labels: string[], dialec
   const label = getLabelFromLabels(actualLabels);
   const id = persistedNodeId(props, label);
   const dashboardProps = projectDashboardProperties(props);
+  if (label === 'Entity') dashboardProps['project'] = typeof props['scope'] === 'string' ? props['scope'] : '';
 
   return {
     id,
@@ -168,6 +169,7 @@ function nodeToGraphWindowNode(
 
   const projectedNode = {
     id: persistedNodeId(props, label),
+    ...(label === 'Entity' && props['scope'] !== undefined ? { project: typeof props['scope'] === 'string' ? props['scope'] : '' } : {}),
     label,
     displayName: (props['name'] as string) ?? filePath ?? (props['text'] as string) ?? 'unknown',
     ...(filePath !== undefined ? { filePath } : {}),
@@ -686,6 +688,7 @@ export interface FileRelationshipCollectionCounts {
 
 export interface GraphWindowNode {
   id: string;
+  project?: string;
   label: DashboardNodeLabel;
   displayName: string;
   filePath?: string;

@@ -13,7 +13,6 @@
 
 import {
   initParser,
-  parseFile,
   parseCode,
   getLanguageForExtension,
   createFileEntityFromContent,
@@ -49,6 +48,7 @@ import {
 } from './embed-pass';
 import { syncGitHistory, validateHistoryWindowOptions } from './gitSync';
 import { createLogger } from '@codegraph/logger';
+import { readdir } from 'node:fs';
 import { stat, readFile } from 'node:fs/promises';
 import { basename, extname, relative, resolve } from 'node:path';
 import ignore from 'ignore';
@@ -517,6 +517,90 @@ export async function indexProject(
   }
 }
 
+export async function stageLinks(client: GraphClient, id: string, path?: string): Promise<void> {
+  await client.query(`
+    MATCH (project:Project {id:$id}), (e:Entity)-[a:ABOUT]-(target)
+    WHERE target.projectId=$id AND NOT target:PendingAbout AND ($path IS NULL OR target.filePath=$path)
+    CREATE (e)-[saved:ABOUT]->(:PendingAbout {projectId:$id,targetLabel:labels(target)[0],
+      symbolId:target.id,path:target.filePath,body:target.bodySnippet,line:target.startLine,reverse:startNode(a)=target})
+    SET project.restoringLinks=true,saved=properties(a) DELETE a`, {params:{id,path:path ?? null}});
+}
+
+interface CodeReference { project: string; path: string; symbol?: string }
+
+/** Keep the request on the entity until both the project and target are unique. */
+async function resolveRequests(client: GraphClient, id: string | null, request: string | null): Promise<boolean> {
+  const result = await client.query(`
+    MATCH (e:Entity)-[:ABOUT]->(p:PendingAbout {targetLabel:'Requested'})
+    WHERE $request IS NULL OR p.request=$request
+    MATCH (project:Project) WHERE project.name=p.project OR project.rootPath=p.project
+    WITH e,p,collect(project) AS projects WHERE size(projects)=1
+    WITH e,p,projects[0] AS project WHERE $id IS NULL OR project.id=$id
+    SET p.projectId=project.id
+    WITH e,p,project
+    MATCH (project)-[:HAS_FILE]->(file:File)
+    WHERE file.filePath=p.path OR file.filePath=project.rootPath+'/'+p.path
+    OPTIONAL MATCH (file)-[:CONTAINS]->(symbol) WHERE symbol.name=p.symbol
+    WITH e,p,collect(DISTINCT CASE WHEN p.symbol='' THEN file ELSE symbol END) AS targets
+    WHERE size(targets)=1
+    WITH e,p,targets[0] AS target
+    MERGE (e)-[a:ABOUT]->(target)
+    ON CREATE SET a.confidence=1,a.method='manual',a.created_at=$now
+    DETACH DELETE p RETURN true AS linked`,
+    {params:{id,request,now:new Date().toISOString()}});
+  return result.data.length > 0;
+}
+
+export async function linkDecision(text: string, type: string, scope: string | undefined, code: CodeReference):
+  Promise<CodeReference & {status: string; reason?: string}> {
+  const client = await getGraphClient();
+  const request = JSON.stringify([text,type,scope,code.project,code.path,code.symbol]);
+  const saved = await client.query(`
+    MATCH (e:Entity {text:$text,type:$type}) WHERE coalesce(e.scope,-1)=$scope
+    WITH collect(e) AS entities WHERE size(entities)=1
+    WITH entities[0] AS e
+    MERGE (e)-[:ABOUT]->(p:PendingAbout {request:$request})
+    SET p.targetLabel='Requested',p.path=$path,p.project=$project,p.symbol=$symbol
+    RETURN true AS saved`, {params:{text,type,scope:scope || -1,request,...code,symbol:code.symbol ?? ''}});
+  if (!saved.data.length) throw new Error('Decision missing or ambiguous');
+  return await resolveRequests(client,null,request) ? {...code,status:'linked'}
+    : {...code,status:'pending',reason:'Missing or ambiguous project, file or symbol'};
+}
+
+async function restoreLinks(client: GraphClient, id: string, path?: string): Promise<string[]> {
+  const params={id,path:path ?? null};
+  const pending=`MATCH (e:Entity)-[saved:ABOUT]->(p:PendingAbout {projectId:$id})
+    WHERE ($path IS NULL OR p.path=$path)`;
+  const labels=await client.roQuery<{label:string}>(`${pending} RETURN DISTINCT p.targetLabel AS label`,{params});
+  for (const {label} of labels.data) {
+    if (label!=='File' && ![...SOURCE_SYMBOL_LABELS].some(kind=>kind===label)) continue;
+    // Keep the project check out of index selection. Otherwise FalkorDB
+    // can scan every function in the project for each pending link.
+    const key=label==='File' ? 'filePath:p.path' : 'id:p.symbolId';
+    const rename=label==='Function' ? `
+      OPTIONAL MATCH (:File {filePath:p.path})-[:CONTAINS]->(f:Function)
+      WHERE size(exact)=0 AND coalesce(f.projectId,null)=$id AND f.startLine=p.line AND size(p.body)<500 AND f.bodySnippet=p.body
+      WITH e,saved,p,exact+collect(f) AS targets` : 'WITH e,saved,p,exact AS targets';
+    await client.query(`${pending} AND p.targetLabel=$label
+    OPTIONAL MATCH (t:${label} {${key}}) WHERE coalesce(t.projectId,null)=$id
+    WITH e,saved,p,collect(t) AS exact
+    ${rename}
+    WITH e,saved,p,targets WHERE size(targets)=1
+    WITH e,saved,p,targets[0] AS target
+    FOREACH (i IN CASE WHEN p.reverse THEN [] ELSE [1] END |
+      CREATE (e)-[link:ABOUT]->(target) SET link=properties(saved))
+    FOREACH (i IN CASE WHEN p.reverse THEN [1] ELSE [] END |
+      CREATE (target)-[back:ABOUT]->(e) SET back=properties(saved))
+    DETACH DELETE p`,{params:{...params,label}});
+  }
+  // A pending name can now identify a restored symbol. MERGE against that link.
+  await resolveRequests(client,id,null);
+  await client.query('MATCH (project:Project {id:$id}) REMOVE project.restoringLinks',{params});
+  const missing=await client.roQuery<{symbol:string;path:string}>(
+    `${pending} RETURN coalesce(p.symbolId,p.targetLabel) AS symbol,p.path AS path`,{params});
+  return missing.data.map(p=>`Unresolved ABOUT link for ${p.symbol} in ${p.path}`);
+}
+
 async function runProjectIndex(rootPath: string, options: IndexProjectOptions): Promise<IndexResult> {
   const startTime = Date.now();
   const historyValidationError = validateHistoryWindowOptions(options);
@@ -583,30 +667,19 @@ async function runProjectIndex(rootPath: string, options: IndexProjectOptions): 
     reportProgress('discovering', { message: 'Discovering source files.' });
     const gitignorePatterns = await loadGitignorePatterns(rootPath);
     const ignoreList = [...DEFAULT_IGNORE_PATTERNS, ...(options.ignorePatterns ?? []), ...gitignorePatterns];
-    let files: string[];
-
-    if (options.includePatterns) {
-      // Custom patterns — use glob directly
-      files = await glob(options.includePatterns, {
-        cwd: rootPath,
-        ignore: ignoreList,
-        absolute: true,
-      });
-    } else {
-      // Try git ls-files first (faster, respects .gitignore natively)
-      const gitFiles = await discoverFilesGit(rootPath, getSupportedExtensions(), ignoreList);
-      if (gitFiles) {
-        files = gitFiles;
-        logger.info(`File discovery via git: ${files.length} files`);
-      } else {
-        const patterns = getSupportedExtensions().map(ext => `**/*${ext}`);
-        files = await glob(patterns, {
-          cwd: rootPath,
-          ignore: ignoreList,
-          absolute: true,
-        });
-      }
-    }
+    // Glob otherwise treats failed directory reads as empty directories.
+    const gitFiles = options.includePatterns ? null : await discoverFilesGit(rootPath, getSupportedExtensions(), ignoreList);
+    const files = gitFiles ?? await glob(options.includePatterns ?? getSupportedExtensions().map(ext => `**/*${ext}`), {
+      cwd: rootPath, ignore: ignoreList, absolute: true,
+      fs: {
+        readdir(path, options, callback) {
+          readdir(path, options, (error, entries) => {
+            if (error && error.code !== 'ENOENT') errorMessages.push(error.message);
+            callback(error, entries);
+          });
+        },
+      },
+    });
 
     logger.info(`Indexing ${rootPath}: found ${files.length} source files`);
 
@@ -631,34 +704,17 @@ async function runProjectIndex(rootPath: string, options: IndexProjectOptions): 
       lastParsed: now,
       fileCount: 0,
     };
-    // Persist the Project node now, before any file processing.
-    // linkProjectFiles() MATCHes the Project by id, so if the node doesn't
-    // exist yet (brand-new project, or right after deleteProject() clears it
-    // below) the MATCH silently finds nothing and no HAS_FILE edges get
-    // created. The final upsertProject() call further down still runs, to
-    // persist fileCount/lastParsed once those are known.
-    await ops.upsertProject(project);
-    // ----------------------------------------------------------------
-    // Incremental: build hash map of previously indexed files
-    // ----------------------------------------------------------------
-    let storedHashes = new Map<string, string>();
-    if (!force && existingProject) {
-      try {
-        const stored = await ops.getProjectFileHashes(project.id);
-        storedHashes = new Map(stored.map(f => [f.path, f.hash]));
-        logger.info(`Loaded ${storedHashes.size} stored file hashes for incremental comparison`);
-      } catch {
-        logger.warn('Could not load stored hashes — falling back to full index');
-      }
-    }
-
+    const stored = existingProject ? await ops.getProjectFileHashes(project.id) : [];
+    const storedHashes = new Map(stored.map(f => [f.path, f.hash]));
     const discoveredPaths = new Set(files);
     const vanishedPaths = [...storedHashes.keys()].filter(path => !discoveredPaths.has(path));
-    if (vanishedPaths.length > 0) {
-      await Promise.all(vanishedPaths.map(path => ops.removeFileAndCleanup(path)));
-      logger.info(`Incremental: removed ${vanishedPaths.length} vanished file${vanishedPaths.length === 1 ? '' : 's'}`);
+    // Git can omit inaccessible untracked subtrees even on a successful exit.
+    for (const path of vanishedPaths) {
+      try { await stat(path); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') errorMessages.push(String(error));
+      }
     }
-
     const persistedCatalogSymbols = !force && existingProject
       ? await loadPersistedCatalogSymbols(graphClient, project.id)
       : [];
@@ -684,17 +740,23 @@ async function runProjectIndex(rootPath: string, options: IndexProjectOptions): 
           const fileStat = await stat(filePath);
           // Skip oversized files (generated code, bundles, etc.)
           if (fileStat.size > MAX_FILE_SIZE_BYTES) {
-            return null; // sentinel — filtered out below
+            throw new Error(`File too large (${fileStat.size} bytes)`);
           }
           const content = await readFile(filePath, 'utf-8');
           return { path: filePath, content, mtime: fileStat.mtime };
         }),
       );
 
-      for (const result of results) {
-        if (result.status === 'rejected') continue;
+      for (const [index,result] of results.entries()) {
+        if (result.status === 'rejected') {
+          // A tracked file removed locally can still be listed by git ls-files.
+          const path = batch[index]!;
+          if (result.reason?.code === 'ENOENT') {
+            if (storedHashes.has(path)) vanishedPaths.push(path);
+          } else errorMessages.push(`Cannot read ${path}: ${result.reason?.code ?? result.reason}`);
+          continue;
+        }
         const file = result.value;
-        if (!file) { skippedCount++; continue; } // oversized file
         const hash = createHash('sha256').update(file.content).digest('hex').slice(0, 16);
         const storedHash = storedHashes.get(file.path);
 
@@ -706,14 +768,17 @@ async function runProjectIndex(rootPath: string, options: IndexProjectOptions): 
       }
     }
 
+    if (errorMessages.length) throw new Error('Index stopped before replacing files');
+    const refreshLinks = existingProject && (force || filesToProcess.length || vanishedPaths.length);
+
+
     const hashDurationMs = Date.now() - startTime;
     if (skippedCount > 0) {
       logger.info(`Incremental: ${skippedCount} unchanged, ${filesToProcess.length} to process (hash check: ${hashDurationMs}ms)`);
     }
 
     // ----------------------------------------------------------------
-    // Pipelined index: parse batch N while upserting batch N-1
-    // Overlaps CPU-bound parsing with I/O-bound graph writes
+    // Parse before writing so an unreadable replacement leaves the index intact.
     // ----------------------------------------------------------------
     let totalEntities = 0;
     let totalEdges = 0;
@@ -758,53 +823,18 @@ async function runProjectIndex(rootPath: string, options: IndexProjectOptions): 
       logger.info(`Barrel re-export index: ${barrelIndex.size} files with re-exports`);
     }
 
-    // Full reindex optimization: clear project data first, then use CREATE (much faster than MERGE)
-    const useCreatePath = force;
-    let savedEmbeddingHashes: Map<string, string> | undefined;
-    if (useCreatePath && existingProject) {
-      // Snapshot embedding hashes BEFORE clearing — allows skipping unchanged embeddings
-      try {
-        const allFilePaths = filesToProcess.map(f => f.path);
-        savedEmbeddingHashes = await ops.getEmbeddingHashesForFiles(allFilePaths);
-        if (savedEmbeddingHashes.size > 0) {
-          logger.info(`Saved ${savedEmbeddingHashes.size} embedding hashes before clear`);
-        }
-      } catch {
-        // Non-fatal — will regenerate all embeddings
-      }
-      logger.info('Full reindex: clearing existing project data for fast CREATE path');
-      await ops.deleteProject(existingProject.id);
-    }
-    // Re-create the project node after clear. deleteProject() above DETACH
-    // DELETEs it, so it must exist again before the chunk loop below calls
-    // linkProjectFiles(), or every HAS_FILE edge silently fails to attach.
-    if (useCreatePath) {
-      project.createdAt = now;
-      await ops.upsertProject(project);
-    }
-
-    // Pipelined parse + upsert for code files
+    // Parse code files and resolve calls across the project.
     type ParsedResult = { file: string; built: ReturnType<typeof buildParsedFileEntities>; extracted: ReturnType<typeof extractEntitiesForFile> };
     const allParsed: ParsedResult[] = []; // Accumulated for embedding phase
 
-    // Write a chunk of parsed results — uses CREATE (fast) or MERGE (incremental)
+    // CREATE is safe only for a new project.
     const upsertChunk = async (chunk: ParsedResult[]): Promise<void> => {
       try {
-        if (useCreatePath) {
-          await ops.batchCreateBulk(chunk.map(r => r.built));
-        } else {
-          // Incremental: clean up old entities before re-upserting.
-          // removeFileContents() detaches CONTAINS edges and deletes orphaned
-          // entities that have no incoming cross-file edges, preventing stale
-          // nodes when functions move lines or get deleted. Unlike
-          // removeFileAndCleanup(), it leaves the File node itself (and its
-          // MODIFIED_IN / HAS_FILE / EXPORTS edges) untouched, since this
-          // file's content changed, it was not deleted from disk. The
-          // upsertBulk call below then updates that same File node in place
-          // (MERGE), instead of a fresh node replacing a deleted one.
-          await Promise.all(chunk.map(r => ops.removeFileContents(r.file)));
-          await ops.batchUpsertBulk(chunk.map(r => r.built));
-          await Promise.all(chunk.map(r => sweepStaleSymbols(ops, r.built)));
+        const built = chunk.map(r => r.built);
+        if (force && !existingProject) await ops.batchCreateBulk(built);
+        else {
+          await ops.batchUpsertBulk(built, true);
+          await Promise.all(built.map(file => sweepStaleSymbols(ops, file)));
         }
         await ops.linkProjectFiles(project.id, chunk.map(r => r.file));
 
@@ -818,8 +848,8 @@ async function runProjectIndex(rootPath: string, options: IndexProjectOptions): 
         logger.warn(`Bulk write failed for chunk, falling back to per-file: ${err instanceof Error ? err.message : err}`);
         for (const { file, built, extracted } of chunk) {
           try {
-            await ops.batchUpsert(built);
-            if (!useCreatePath) await sweepStaleSymbols(ops, built);
+            await ops.batchUpsert(built, true);
+            await sweepStaleSymbols(ops, built);
             await ops.linkProjectFile(project.id, file);
             totalFiles++;
             totalEntities += 1 + countEntities(extracted);
@@ -892,16 +922,6 @@ async function runProjectIndex(rootPath: string, options: IndexProjectOptions): 
     );
     resolveProjectSymbolEdges(allParsed.map(result => result.built), symbolCatalog);
 
-    reportProgress('writing', { processed: 0, total: allParsed.length, message: 'Writing graph data.' });
-    for (let i = 0; i < allParsed.length; i += UPSERT_CHUNK_SIZE) {
-      await upsertChunk(allParsed.slice(i, i + UPSERT_CHUNK_SIZE));
-      reportProgress('writing', {
-        processed: Math.min(i + UPSERT_CHUNK_SIZE, allParsed.length),
-        total: allParsed.length,
-        message: 'Writing graph data.',
-      });
-    }
-
     // Parse markdown files (typically few, no pipeline needed)
     const allDocuments: ExtractedDocumentEntities[] = [];
 
@@ -934,14 +954,24 @@ async function runProjectIndex(rootPath: string, options: IndexProjectOptions): 
     const parseDurationMs = Date.now() - startTime - hashDurationMs;
     logger.info(`Pipeline complete: ${allParsed.length} code + ${allDocuments.length} docs in ${parseDurationMs}ms`);
 
+    if (totalErrors) throw new Error('Index stopped before replacing files');
+    // Keep project identity and the last good index until each file is accepted.
+    await ops.upsertProject(project);
+    if (refreshLinks) await stageLinks(graphClient, project.id);
+    reportProgress('writing', { processed: 0, total: allParsed.length, message: 'Writing graph data.' });
+    for (let i = 0; i < allParsed.length; i += UPSERT_CHUNK_SIZE) {
+      await upsertChunk(allParsed.slice(i, i + UPSERT_CHUNK_SIZE));
+      reportProgress('writing', {
+        processed: Math.min(i + UPSERT_CHUNK_SIZE, allParsed.length),
+        total: allParsed.length,
+        message: 'Writing graph data.',
+      });
+    }
+
     // Upsert document entities (markdown)
     if (allDocuments.length > 0) {
       try {
-        if (!useCreatePath) {
-          await Promise.all(
-            allDocuments.map((doc) => ops.removeDocumentContents(doc.document.path)),
-          );
-        }
+        await Promise.all(allDocuments.map(doc => ops.removeDocumentContents(doc.document.path)));
         await ops.batchUpsertDocuments(allDocuments);
         totalFiles += allDocuments.length;
         for (const doc of allDocuments) {
@@ -949,10 +979,28 @@ async function runProjectIndex(rootPath: string, options: IndexProjectOptions): 
           totalEdges += doc.sections.length + doc.codeBlocks.length + doc.links.length + doc.sectionHierarchy.length;
         }
       } catch (err) {
-        logger.warn(`Document bulk write failed: ${err instanceof Error ? err.message : err}`);
+        errorMessages.push(`Document bulk write failed: ${err instanceof Error ? err.message : err}`);
         totalErrors += allDocuments.length;
       }
     }
+
+    if (!totalErrors) await Promise.all(vanishedPaths.map(path => ops.removeFileAndCleanup(path)));
+    if (!totalErrors && force && existingProject) {
+      // Retire legacy generation tags on reused nodes only after successful writes.
+      await graphClient.query(`
+        MATCH (n {projectId:$id}) WHERE n.indexGeneration IS NOT NULL
+        REMOVE n.indexGeneration`, {params:{id:project.id}});
+      await graphClient.query(`
+        MATCH (d:MarkdownDocument {projectId:$id}) WHERE NOT d.path IN $paths
+        OPTIONAL MATCH (d)-[:CONTAINS]->(content) DETACH DELETE content,d`,
+        {params:{id:project.id,paths:markdownFiles.map(f=>f.path)}});
+    }
+    // A crash after the last hash was saved can leave only the restore outstanding.
+    if (!existingProject || refreshLinks || (existingProject && (await graphClient.roQuery(
+      'MATCH (p:Project {id:$id}) WHERE p.restoringLinks=true RETURN p.id', { params: { id: project.id } },
+    )).data.length)) errorMessages.push(...await restoreLinks(graphClient, project.id));
+
+    if (totalErrors) throw new Error('Index writes failed');
 
     // Embeddings (runs after all structure is committed)
     if (allParsed.length > 0 && embeddingsEnabled) {
@@ -965,7 +1013,7 @@ async function runProjectIndex(rootPath: string, options: IndexProjectOptions): 
 
       if (options.deferEmbeddings) {
         // Fire-and-forget: graph structure is searchable immediately
-        initialEmbeddingPromise = embedAllParsedEntities(builtList, ops, embeddingConfig, savedEmbeddingHashes)
+        initialEmbeddingPromise = embedAllParsedEntities(builtList, ops, embeddingConfig)
           .then(result => {
             if (result.embedded > 0) {
               logger.info(`Background embedding complete: ${result.embedded} entities in ${result.durationMs.toFixed(0)}ms`);
@@ -977,7 +1025,7 @@ async function runProjectIndex(rootPath: string, options: IndexProjectOptions): 
       } else {
         const embedStart = Date.now();
         try {
-          const embedResult = await embedAllParsedEntities(builtList, ops, embeddingConfig, savedEmbeddingHashes);
+          const embedResult = await embedAllParsedEntities(builtList, ops, embeddingConfig);
           totalEmbedded = embedResult.embedded;
         } catch (err) {
           logger.warn(`Embedding pass failed: ${err instanceof Error ? err.message : err}`);
@@ -1022,11 +1070,11 @@ async function runProjectIndex(rootPath: string, options: IndexProjectOptions): 
       if (commitsProcessed > 0) {
         logger.info(`Git sync: ${commitsProcessed} commits, ${gitEdges} edges in ${gitResult.durationMs}ms`);
       }
-      if (gitResult.errors.length > 0) {
-        logger.warn(`Git sync warnings: ${gitResult.errors.length} errors`);
-      }
+      errorMessages.push(...gitResult.errors);
+      totalErrors += gitResult.errors.length;
     } catch (err) {
-      logger.warn(`Git sync failed (non-fatal): ${err instanceof Error ? err.message : err}`);
+      errorMessages.push(`Git sync failed: ${err instanceof Error ? err.message : err}`);
+      totalErrors++;
     }
 
     // Degree is a persisted global ordering key for dashboard windows. A
@@ -1056,10 +1104,10 @@ async function runProjectIndex(rootPath: string, options: IndexProjectOptions): 
     const skipMsg = skippedCount > 0 ? `, ${skippedCount} skipped (unchanged)` : '';
     const embedMsg = totalEmbedded > 0 ? `, ${totalEmbedded} embedded` : '';
     logger.info(`Indexed ${rootPath}: ${totalFiles} files, ${totalEntities} entities, ${totalEdges} edges${skipMsg}${embedMsg} in ${durationMs}ms`);
-    reportProgress('complete', {
+    reportProgress(totalErrors ? 'failed' : 'complete', {
       processed: totalFiles,
       total: totalFiles,
-      message: 'Indexing complete.',
+      message: totalErrors ? 'Indexing failed.' : 'Indexing complete.',
     });
 
     const stats: IndexStats = {
@@ -1075,7 +1123,7 @@ async function runProjectIndex(rootPath: string, options: IndexProjectOptions): 
     if (gitEdges > 0) stats.gitEdges = gitEdges;
 
     return {
-      success: true,
+      success: totalErrors === 0,
       projectId: project.id,
       projectName: project.name,
       stats,
@@ -1117,15 +1165,17 @@ export async function indexSingleFile(
   projectRoot?: string,
   client?: GraphClient,
   embeddingConfig?: EmbeddingConfig | false,
-  options?: { deferEmbeddings?: boolean },
+  options?: { deferEmbeddings?: boolean; force?: boolean },
 ): Promise<{ success: boolean; entities: number; edges: number; embedded?: number; error?: string }> {
   try {
     const graphClient = client ?? await getGraphClient();
     const ops = createOperations(graphClient);
 
+    const fileStat = await stat(filePath);
+    if (fileStat.size > MAX_FILE_SIZE_BYTES) throw new Error(`File too large: ${filePath} (${fileStat.size} bytes)`);
+    const content = await readFile(filePath, 'utf-8');
     // Markdown files use a different parser (remark/unified, not tree-sitter)
     if (isMarkdownFile(filePath)) {
-      const content = await readFile(filePath, 'utf-8');
       const docEntities = await parseMarkdownContent(content, filePath);
       await ops.removeDocumentContents(filePath);
       await ops.batchUpsertDocuments([docEntities]);
@@ -1141,20 +1191,19 @@ export async function indexSingleFile(
     await initParser();
     await registerTier2Languages();
 
-    // Read file once, reuse for parsing and entity creation
-    const [fileStat, content] = await Promise.all([
-      stat(filePath),
-      readFile(filePath, 'utf-8'),
-    ]);
-
-    // Skip oversized files
-    if (fileStat.size > MAX_FILE_SIZE_BYTES) {
-      return { success: true, entities: 0, edges: 0, error: `Skipped: file too large (${(fileStat.size / 1024).toFixed(0)} KB)` };
-    }
-
-    const syntaxTree = await parseFile(filePath);
-    const extracted = extractEntitiesForFile(syntaxTree.rootNode, filePath);
     const fileEntity = createFileEntityFromContent(filePath, content, fileStat.mtime);
+    const owner = (await graphClient.roQuery<{id:string; hash:string; restoring:boolean}>(
+      `MATCH (p:Project)-[:HAS_FILE]->(f:File {filePath:$filePath})
+       WHERE $root IS NULL OR p.rootPath=$root RETURN p.id AS id, f.hash AS hash, p.restoringLinks AS restoring`,
+      { params: { filePath, root: projectRoot ?? null } },
+    )).data[0];
+    if (!options?.force && owner && owner.hash === fileEntity.hash && !owner.restoring) return { success: true, entities: 0, edges: 0 };
+    const ext = extname(filePath);
+    const language = getLanguageForExtension(ext);
+    if (!language) throw new Error(`Unsupported extension: ${ext}`);
+    const syntaxTree = parseCode(content, language, ext);
+    syntaxTree.filePath = filePath;
+    const extracted = extractEntitiesForFile(syntaxTree.rootNode, filePath);
     // No barrelIndex here (accepted limitation, not a bug): resolving a
     // callee through a barrel re-export chain requires every project file's
     // re-exports to already be known (see buildBarrelResolutionIndexes() in
@@ -1172,23 +1221,22 @@ export async function indexSingleFile(
     // Skip non-exported variables
     parsed.variables = parsed.variables.filter(v => v.isExported);
 
-    const existingProject = projectRoot ? await ops.getProjectByRoot(projectRoot) : null;
+    const existingProject = owner ?? (projectRoot ? await ops.getProjectByRoot(projectRoot) : null);
     const persistedCatalogSymbols = existingProject
       ? await loadPersistedCatalogSymbols(graphClient, existingProject.id)
       : [];
     const symbolCatalog = buildProjectSymbolCatalog([parsed], persistedCatalogSymbols);
     resolveProjectSymbolEdges([parsed], symbolCatalog);
 
-    // Clean up old entities before re-upserting (prevents stale nodes when
-    // code moves/deletes). This path re-indexes a file whose content
-    // changed (see onFileChanged in the watcher integrations) -- it was not
-    // deleted from disk, so use removeFileContents() rather than
-    // removeFileAndCleanup(), which would destroy this File node's
-    // MODIFIED_IN / HAS_FILE / EXPORTS edges along with it. True deletions
-    // go through removeFileAndCleanup() directly, from onFileRemoved.
-    await ops.removeFileContents(filePath);
-    await ops.batchUpsert(parsed);
-    await sweepStaleSymbols(ops, parsed);
+    if (existingProject) await stageLinks(graphClient, existingProject.id, filePath);
+    let unresolved: string[] = [];
+    try {
+      await ops.batchUpsert(parsed, true);
+      await sweepStaleSymbols(ops, parsed);
+      if (existingProject) await ops.linkProjectFile(existingProject.id,filePath);
+    } finally {
+      if (existingProject) unresolved=await restoreLinks(graphClient,existingProject.id,owner?.restoring ? undefined : filePath);
+    }
     await ops.recomputeGraphDegrees();
 
     // Embedding pass — deferred (background) or blocking
@@ -1225,6 +1273,7 @@ export async function indexSingleFile(
       entities: entityCount,
       edges: edgeCount,
     };
+    if (unresolved.length) result.error=unresolved.join('\n');
     if (embedded > 0) result.embedded = embedded;
     return result;
   } catch (err) {

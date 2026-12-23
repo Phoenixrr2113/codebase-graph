@@ -12,6 +12,8 @@ import {
 } from '@modelcontextprotocol/sdk/types.js';
 import { createLogger, toErrorMessage } from '@codegraph/logger';
 import { getTools, handleToolCall, staticTools } from './tools/router';
+import { knowledgeReply } from './knowledge-reply';
+import { knowledgeHandlers } from './tools/knowledge';
 import { createRequire } from 'node:module';
 
 const require = createRequire(import.meta.url);
@@ -69,12 +71,16 @@ export class CodeGraphMCPServer {
       logger.info('Tool call received', { tool: name });
 
       try {
-        const result = await handleToolCall(name, args || {});
+        const knowledge = name === 'knowledge' || Object.hasOwn(knowledgeHandlers,name);
+        const {details,...input}=args ?? {};
+        if (knowledge && details !== undefined && typeof details !== 'boolean')
+          return {content:[{type:'text',text:JSON.stringify({error:'Invalid details flag'})}],isError:true};
+        const result = await handleToolCall(name, knowledge ? input : args ?? {});
         return {
           content: [
             {
               type: 'text' as const,
-              text: typeof result === 'string' ? result : JSON.stringify(result, null, 2),
+              text: knowledge ? knowledgeReply(result,details===true) : typeof result === 'string' ? result : JSON.stringify(result, null, 2),
             },
           ],
         };

@@ -116,6 +116,8 @@ export interface CallReference {
   toId?: string;
   callerName: string;
   calleeName: string;
+  /** Rust method call, with the receiver type when known. */
+  rustReceiver?: string;
   line: number;
   filePath: string;
   /**

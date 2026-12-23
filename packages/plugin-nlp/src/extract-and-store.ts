@@ -1,3 +1,4 @@
+import { knowledgeTime } from '@codegraph/types';
 /**
  * Extract-and-Store bridge
  *
@@ -12,7 +13,7 @@
 
 import { createLogger } from '@codegraph/logger';
 import type { Sample, AnnotatedSample } from '@codegraph/types';
-import type { GraphClient, KnowledgeOperations, KnowledgeEntity } from '@codegraph/graph';
+import type { GraphClient, KnowledgeOperations, KnowledgeEntity, KnowledgeRelationship, ImportResult } from '@codegraph/graph';
 import { EntityExtractor, type ExtractorConfig } from './extractor';
 import { buildEntityEmbeddingText } from './embedding-text';
 import { generateEmbeddings, isEmbeddingAvailable, type EmbeddingConfig } from './embeddings';
@@ -29,6 +30,9 @@ const logger = createLogger({ namespace: 'nlp:extract-and-store' });
 // ============================================================================
 
 export interface ExtractAndStoreConfig {
+  project?: string | undefined;
+  turnId?: string;
+  source?: string;
   /** LLM config for the EntityExtractor */
   extractor?: Partial<ExtractorConfig>;
 
@@ -66,7 +70,7 @@ export interface ExtractAndStoreConfig {
 
   /** Enable temporal conflict resolution. When true, before storing new relationships,
    *  checks for existing relationships between the same entities and uses LLM to
-   *  detect contradictions. Superseded edges get invalid_at set. Default: false. */
+   *  detect contradictions. Superseded records are marked expired. Default: false. */
   conflictResolution?: boolean;
 
   /**
@@ -82,10 +86,11 @@ export interface ExtractAndStoreConfig {
    * Propagated from `documentIngestion.add()` after parsing the source's
    * frontmatter `valid_at` (or equivalent) field.
    */
-  validAt?: number;
+  validAt?: number | null;
 }
 
 export interface ExtractAndStoreResult {
+  outcomes?: ImportResult["outcomes"];
   /** Number of entities stored */
   entities: number;
   /** Number of relationships stored */
@@ -156,7 +161,7 @@ export async function extractAndStore(
 
   // Store in knowledge graph via importEntitiesAndRelationships
   const kgEntities: KnowledgeEntity[] = entities.map((e) => ({
-    text: e.text,
+    text: e.text, project: config.project, origin: 'extracted',
     type: e.type,
     confidence: e.confidence,
     sampleId,
@@ -166,18 +171,9 @@ export async function extractAndStore(
     const head = annotated.entities.find((e) => e.id === r.headEntityId);
     const tail = annotated.entities.find((e) => e.id === r.tailEntityId);
 
-    const rel: {
-      headText: string;
-      headType: string;
-      tailText: string;
-      tailType: string;
-      type: string;
-      confidence: number;
-      sampleId: string;
-      forgetAfter?: string | null;
-      forgetReason?: string | null;
-      validAt?: number;
-    } = {
+    const rel: KnowledgeRelationship = {
+      headProject: config.project, tailProject: config.project, origin: 'extracted',
+      turnId: config.turnId, source: config.source ?? sampleId,
       headText: head?.text ?? '',
       headType: head?.type ?? 'Concept',
       tailText: tail?.text ?? '',
@@ -190,9 +186,9 @@ export async function extractAndStore(
     if (r.forgetReason != null) rel.forgetReason = r.forgetReason;
     // Caller-provided document-authored time; falls through to Date.now()
     // inside importEntitiesAndRelationships when undefined.
-    if (config.validAt != null) rel.validAt = config.validAt;
+    if (config.validAt !== undefined) rel.validAt = config.validAt;
     return rel;
-  }).filter((r) => r.headText && r.tailText);
+  });
 
   // Embedding pass — generate embeddings for entities and relationship facts
   let totalEmbedded = 0;
@@ -229,7 +225,7 @@ export async function extractAndStore(
 
       for (const rel of kgRelationships) {
         const crResult = await checkAndResolveConflicts(ops, {
-          headText: rel.headText,
+          headText: rel.headText, headProject: rel.headProject, tailProject: rel.tailProject,
           headType: rel.headType,
           tailText: rel.tailText,
           tailType: rel.tailType,
@@ -263,7 +259,7 @@ export async function extractAndStore(
   if (config.graphClient && kgEntities.length > 0) {
     try {
       bridgeResult = await linkEntitiesToCode(
-        kgEntities.map((e) => ({ text: e.text, type: e.type })),
+        kgEntities,
         config.graphClient,
         ops,
         { documentContext: text },
@@ -277,7 +273,7 @@ export async function extractAndStore(
   const storeResult: ExtractAndStoreResult = {
     entities: result.entities,
     relationships: result.relationships,
-    sampleId,
+    sampleId, outcomes: result.outcomes,
     annotated,
   };
   if (totalEmbedded > 0) storeResult.embedded = totalEmbedded;
@@ -297,7 +293,7 @@ export async function extractAndStore(
  */
 async function generateKnowledgeEmbeddings(
   kgEntities: KnowledgeEntity[],
-  kgRelationships: { factEmbedding?: number[] | null; headText: string; headType: string; tailText: string; tailType: string; type: string; [k: string]: unknown }[],
+  kgRelationships: KnowledgeRelationship[],
   embeddingConfig?: EmbeddingConfig,
 ): Promise<number> {
   // Build texts: entities first, then relationship facts
@@ -412,6 +408,7 @@ export interface ConversationExtractionResult {
   episodesWithEntities: number;
   /** Per-episode extraction results */
   episodeResults: ExtractAndStoreResult[];
+  outcomes: NonNullable<ImportResult['outcomes']>;
   /** Aggregate entity count across all episodes */
   entities: number;
   /** Aggregate relationship count across all episodes */
@@ -473,7 +470,7 @@ export async function extractConversation(
   const result: ConversationExtractionResult = {
     totalEpisodes: episodes.length,
     episodesWithEntities: 0,
-    episodeResults: [],
+    episodeResults: [], outcomes: [],
     entities: 0,
     relationships: 0,
     embedded: 0,
@@ -494,6 +491,7 @@ export async function extractConversation(
 
   for (let i = 0; i < episodes.length; i++) {
     const episode = episodes[i]!;
+    const turnId = episode.id ?? String(episode.index);
 
     // Build sliding context from prior episodes
     const context = buildEpisodeContext(episodes, i, windowSize);
@@ -505,12 +503,15 @@ export async function extractConversation(
 
     try {
       // Use extractAndStore with context-aware extraction
+      const validAt = episode.timestamp ? knowledgeTime(episode.timestamp) : null;
       const epResult = await extractAndStore(episodeText, ops, {
         ...config,
-        context: context || undefined,
+        ...(config.source ? { sampleId: `${config.source}#${turnId}` } : {}),
+        turnId, validAt, context: context || undefined,
       });
 
       result.episodeResults.push(epResult);
+      for (const row of epResult.outcomes ?? []) result.outcomes.push({ ...row, turnId });
       result.entities += epResult.entities;
       result.relationships += epResult.relationships;
       if (epResult.embedded) result.embedded += epResult.embedded;
@@ -520,34 +521,35 @@ export async function extractConversation(
       // Speaker attribution: create Person entity + SAID relationships
       if (episode.speaker && epResult.entities > 0) {
         try {
-          await ops.createEntity({
-            text: episode.speaker,
+          const id = await ops.createEntity({
+            text: episode.speaker, project: config.project, origin: 'extracted',
             type: 'Person',
             confidence: 0.85,
             sampleId: epResult.sampleId,
           });
 
-          // Link speaker to each extracted entity via SAID
-          for (const entity of epResult.annotated.entities) {
+          result.outcomes.push({ kind: 'entity', index: epResult.annotated.entities.length, turnId, stored: true, id });
+        } catch (error) {
+          result.outcomes.push({ kind: 'entity', index: epResult.annotated.entities.length, turnId, stored: false, error: String(error) });
+        }
+        for (const [offset, entity] of epResult.annotated.entities.entries()) {
+          const index = epResult.annotated.relationships.length + offset;
+          try {
             await ops.createRelationship({
-              headText: episode.speaker,
-              headType: 'Person',
-              tailText: entity.text,
-              tailType: entity.type,
-              type: 'SAID',
-              confidence: 0.8,
-              fact: `${episode.speaker} mentioned ${entity.text}`,
+              headText: episode.speaker, headProject: config.project, tailProject: config.project,
+              origin: 'extracted', validAt, turnId, source: config.source ?? epResult.sampleId,
+              headType: 'Person', tailText: entity.text, tailType: entity.type,
+              type: 'SAID', confidence: 0.8, fact: `${episode.speaker} mentioned ${entity.text}`,
               sampleId: epResult.sampleId,
             });
+            result.outcomes.push({ kind: 'relationship', index, turnId, stored: true });
+          } catch (error) {
+            result.outcomes.push({ kind: 'relationship', index, turnId, stored: false, error: String(error) });
           }
-        } catch {
-          // Speaker attribution is best-effort — don't fail the episode
         }
       }
     } catch (error) {
-      logger.warn(
-        `Failed to extract episode ${i} (${episode.speaker ?? 'unknown'}): ${error}`,
-      );
+      result.outcomes.push({ kind: 'entity', index: i, turnId, stored: false, error: `Turn extraction failed: ${String(error)}` });
     }
 
     // Progress callback
@@ -567,6 +569,8 @@ export async function extractConversation(
 // ============================================================================
 
 export interface IngestConversationConfig {
+  project?: string | undefined;
+  turns?: Array<{ id: string; text: string; speaker?: string; time?: string; timestamp?: string }>;
   /** Conversation format (default: 'auto' — auto-detect).
    *  Accepts string for MCP compatibility; validated at runtime. */
   format?: string;
@@ -587,6 +591,8 @@ export interface IngestConversationConfig {
 }
 
 export interface IngestConversationResult {
+  unknownTimeTurns?: string[];
+  outcomes?: ImportResult['outcomes'];
   /** Total episodes processed */
   totalEpisodes: number;
   /** Number of episodes that produced at least one entity */
@@ -636,7 +642,25 @@ export async function ingestConversation(
   // Step 1: Chunk the conversation into episodes
   const validFormats = new Set(['chat', 'timestamped', 'paragraphs', 'auto']);
   const format = (validFormats.has(config.format ?? '') ? config.format : 'auto') as ConversationFormat;
-  const chunkResult = chunkConversation(text, { format });
+  const chunkResult = chunkConversation(config.turns ? '' : text, { format });
+  if (config.turns) {
+    const ids = new Set<string>();
+    chunkResult.episodes = config.turns.map((turn,index) => {
+      try {
+        const timestamp = turn.time ?? turn.timestamp;
+        if (!turn.id?.trim() || ids.has(turn.id) || !turn.text?.trim() ||
+          (timestamp !== undefined && !Number.isFinite(knowledgeTime(timestamp)))) throw new Error('Invalid turn id, text or time');
+        if ([turn.id, turn.text, turn.speaker].some(s => s?.includes('\0'))) throw new Error('NUL in turn');
+        ids.add(turn.id);
+        return { index, id: turn.id, text: turn.text, speaker: turn.speaker, timestamp };
+      } catch (error) {
+        throw new Error('Turn ' + (index + 1) + ': ' + String(error));
+      }
+    });
+    chunkResult.speakers = [...new Set(config.turns.flatMap(t => t.speaker ? [t.speaker] : []))];
+    chunkResult.speakerCount = chunkResult.speakers.length;
+    chunkResult.format = 'chat';
+  }
 
   logger.info(
     `Chunked into ${chunkResult.episodes.length} episodes, format=${chunkResult.format}, speakers=${chunkResult.speakers.join(',')}`,
@@ -656,7 +680,7 @@ export async function ingestConversation(
 
   // Step 2: Extract entities/relationships per episode with sliding context
   const extractionConfig: ConversationExtractionConfig = {
-    contextWindow: config.contextWindow ?? 4,
+    project: config.project, contextWindow: config.contextWindow ?? 4,
   };
   if (config.source) extractionConfig.source = config.source;
   if (config.extractor) {
@@ -672,6 +696,8 @@ export async function ingestConversation(
   const extractResult = await extractConversation(chunkResult, ops, extractionConfig);
 
   const result: IngestConversationResult = {
+    unknownTimeTurns: chunkResult.episodes.filter(e => !e.timestamp).map(e => e.id ?? String(e.index)),
+    outcomes: extractResult.outcomes,
     totalEpisodes: extractResult.totalEpisodes,
     episodesWithEntities: extractResult.episodesWithEntities,
     entities: extractResult.entities,
@@ -684,7 +710,7 @@ export async function ingestConversation(
   // Step 3: Entity resolution — merge cross-episode duplicates
   if (shouldResolve && extractResult.entities > 1) {
     try {
-      const resolutionResult = await resolveEntities(ops, config.entityResolution);
+      const resolutionResult = await resolveEntities(ops, { project: config.project, sampleIdFilter: config.source, ...config.entityResolution });
       result.resolution = {
         merged: resolutionResult.merges.length,
         kept: resolutionResult.kept,

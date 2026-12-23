@@ -3,6 +3,7 @@
  * @module services/graph-data-service
  */
 
+import { stageLinks } from '../indexer';
 import { getGraphClient } from '../graphClient';
 import { createQueries, createOperations, buildFileTree as buildFileTreeFromGraph, getIndexSummary as getIndexSummaryFromGraph } from '@codegraph/graph';
 import type {
@@ -36,7 +37,12 @@ function projectDashboardValue(value: unknown): unknown {
 }
 
 function projectDashboardProperties(props: Record<string, unknown>): Record<string, unknown> {
-  return projectDashboardValue(props) as Record<string, unknown>;
+  const data = projectDashboardValue(props) as Record<string, unknown>;
+  if ('scope' in props && 'text' in props) {
+    data['project'] = typeof props['scope'] === 'string' ? props['scope'] : '';
+    delete data['scope'];
+  }
+  return data;
 }
 
 // ============================================================================
@@ -157,6 +163,10 @@ export async function clearGraphImpl(): Promise<void> {
 export async function removeFileAndCleanupImpl(filePath: string): Promise<void> {
   const client = await getGraphClient();
   const ops = createOperations(client);
+  const owners = await client.roQuery<{id:string}>(
+    'MATCH (p:Project)-[:HAS_FILE]->(:File {filePath:$filePath}) RETURN p.id AS id', {params:{filePath}},
+  );
+  for (const {id} of owners.data) await stageLinks(client,id,filePath);
   await ops.removeFileAndCleanup(filePath);
 }
 
@@ -218,12 +228,14 @@ export async function getEntityWithConnectionsImpl(
   }>(`
     MATCH (n)
     WHERE n.id = $id
-       OR ('Commit:' + n.hash) = $id
+       OR (n.id IS NULL AND (('Commit:' + n.hash) = $id
        OR ('MarkdownDocument:' + n.path) = $id
        OR ('Section:' + n.filePath + ':' + toString(n.startLine)) = $id
        OR ('CodeBlock:' + n.filePath + ':' + toString(n.startLine)) = $id
        OR ('Link:' + n.filePath + ':' + toString(n.line) + ':' + n.target) = $id
-       OR ('Entity:' + n.type + ':' + n.text) = $id
+       OR (coalesce(n.scope,-1)=-1 AND ('Entity:' + n.type + ':' + n.text) = $id)))
+    WITH collect(n) AS matches WHERE size(matches)=1
+    WITH matches[0] AS n
     OPTIONAL MATCH (inNode)-[inEdge]->(n)
     OPTIONAL MATCH (n)-[outEdge]->(outNode)
     RETURN n, ${dialect.labelsExpr('n')} as labels,
@@ -237,12 +249,13 @@ export async function getEntityWithConnectionsImpl(
   }
 
   const firstRow = result.data[0]!;
+  const props = extractNodeProps(firstRow.n);
   const entity = {
     id,
     label: (firstRow.labels[0] ?? 'Unknown') as GraphNode['label'],
-    displayName: (firstRow.n['name'] as string) ?? (firstRow.n['path'] as string) ?? 'unknown',
+    displayName: (props['text'] as string) ?? (props['name'] as string) ?? (firstRow.n['path'] as string) ?? 'unknown',
     filePath: (firstRow.n['filePath'] as string) ?? (firstRow.n['path'] as string),
-    data: projectDashboardProperties(firstRow.n) as unknown as GraphNode['data'],
+    data: projectDashboardProperties(props) as unknown as GraphNode['data'],
   };
 
   const incomingEdges: GraphEdge[] = [];
@@ -251,12 +264,12 @@ export async function getEntityWithConnectionsImpl(
 
   for (const row of result.data) {
     if (row.inEdge && row.inType && row.inNode) {
-      const edgeId = `${row.inType}:in:${JSON.stringify(row.inNode)}`;
+      const edgeId = `${row.inType}:in:${row.inEdge['id']}`;
       if (!seenEdges.has(edgeId)) {
         seenEdges.add(edgeId);
         incomingEdges.push({
           id: edgeId,
-          source: (row.inNode['name'] as string) ?? (row.inNode['path'] as string) ?? 'unknown',
+          source: (extractNodeProps(row.inNode)['id'] as string) ?? (row.inNode['name'] as string) ?? (row.inNode['path'] as string) ?? 'unknown',
           target: id,
           label: row.inType as GraphEdge['label'],
           data: projectDashboardProperties(row.inEdge) as unknown as GraphEdge['data'],
@@ -265,13 +278,13 @@ export async function getEntityWithConnectionsImpl(
     }
 
     if (row.outEdge && row.outType && row.outNode) {
-      const edgeId = `${row.outType}:out:${JSON.stringify(row.outNode)}`;
+      const edgeId = `${row.outType}:out:${row.outEdge['id']}`;
       if (!seenEdges.has(edgeId)) {
         seenEdges.add(edgeId);
         outgoingEdges.push({
           id: edgeId,
           source: id,
-          target: (row.outNode['name'] as string) ?? (row.outNode['path'] as string) ?? 'unknown',
+          target: (extractNodeProps(row.outNode)['id'] as string) ?? (row.outNode['name'] as string) ?? (row.outNode['path'] as string) ?? 'unknown',
           label: row.outType as GraphEdge['label'],
           data: projectDashboardProperties(row.outEdge) as unknown as GraphEdge['data'],
         });
@@ -321,7 +334,7 @@ export async function getNodesPaginatedImpl(options: NodesQueryOptions = {}): Pr
 
   // Search query filter
   if (query) {
-    conditions.push('(toLower(n.name) CONTAINS toLower($query) OR toLower(n.filePath) CONTAINS toLower($query))');
+    conditions.push('(toLower(coalesce(n.name,n.text)) CONTAINS toLower($query) OR toLower(n.filePath) CONTAINS toLower($query))');
     params.query = query;
   }
 
@@ -359,13 +372,13 @@ export async function getNodesPaginatedImpl(options: NodesQueryOptions = {}): Pr
       : typeof row.labels === 'string'
         ? [row.labels]
         : normalized.labels;
-    const nodeLabel = getLabelFromLabels(labelsArr);
+    const nodeLabel = labelsArr.includes('Entity') ? 'Entity' : getLabelFromLabels(labelsArr);
     const nodeId = generateNodeId(nodeLabel, props);
 
     return {
       id: nodeId,
       label: nodeLabel,
-      displayName: (props['name'] as string) ?? (props['filePath'] as string) ?? 'unknown',
+      displayName: (props['name'] as string) ?? (props['text'] as string) ?? (props['filePath'] as string) ?? 'unknown',
       filePath: (props['filePath'] as string),
       data: projectDashboardProperties(props) as unknown as GraphNode['data'],
     } as GraphNode;
@@ -423,12 +436,12 @@ export async function getNeighborsImpl(
   }
 
   const centerMatch = `center.id = $id
-    OR ('Commit:' + center.hash) = $id
+    OR (center.id IS NULL AND (('Commit:' + center.hash) = $id
     OR ('MarkdownDocument:' + center.path) = $id
     OR ('Section:' + center.filePath + ':' + toString(center.startLine)) = $id
     OR ('CodeBlock:' + center.filePath + ':' + toString(center.startLine)) = $id
     OR ('Link:' + center.filePath + ':' + toString(center.line) + ':' + center.target) = $id
-    OR ('Entity:' + center.type + ':' + center.text) = $id`;
+    OR (coalesce(center.scope,-1)=-1 AND ('Entity:' + center.type + ':' + center.text) = $id)))`;
   const queryParams: Record<string, string | number | boolean | null | Array<unknown>> = { limit: depth * 50 };
   if (safeEdgeTypes && safeEdgeTypes.length > 0) {
     queryParams.edgeTypes = safeEdgeTypes;
@@ -441,12 +454,16 @@ export async function getNeighborsImpl(
     neighborLabels: string[];
     r: Record<string, unknown>;
     rType: string;
+    incoming: boolean;
+    edgeId: number;
   }>(`
     MATCH (center)
     WHERE ${centerMatch}
+    WITH collect(center) AS matches WHERE size(matches)=1
+    WITH matches[0] AS center
     MATCH ${cypherMatch}
-    WHERE neighbor.filePath IS NOT NULL OR neighbor.name IS NOT NULL OR neighbor.text IS NOT NULL ${edgeTypeFilter}
-    RETURN DISTINCT neighbor, ${dialect.labelsExpr('neighbor')} as neighborLabels, r, ${dialect.typeExpr('r')} as rType
+    WHERE (neighbor.filePath IS NOT NULL OR neighbor.name IS NOT NULL OR neighbor.text IS NOT NULL) ${edgeTypeFilter}
+    RETURN DISTINCT neighbor, ${dialect.labelsExpr('neighbor')} as neighborLabels, r, ${dialect.typeExpr('r')} as rType, id(r) AS edgeId, endNode(r)=center AS incoming
     LIMIT $limit
   `, { params: queryParams });
 
@@ -471,13 +488,13 @@ export async function getNeighborsImpl(
       } as GraphNode);
     }
 
-    const edgeId = `${row.rType}:${id}:${nodeId}`;
+    const edgeId = `${row.rType}:${row.edgeId}`;
     if (!seenEdges.has(edgeId)) {
       seenEdges.add(edgeId);
       edges.push({
         id: edgeId,
-        source: direction === 'in' ? nodeId : id,
-        target: direction === 'in' ? id : nodeId,
+        source: row.incoming ? nodeId : id,
+        target: row.incoming ? id : nodeId,
         label: row.rType as EdgeLabel,
         data: projectDashboardProperties(row.r) as unknown as GraphEdge['data'],
       } as GraphEdge);

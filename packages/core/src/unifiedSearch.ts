@@ -6,7 +6,7 @@
  */
 
 import { createLogger } from '@codegraph/logger';
-import type { GraphClient } from '@codegraph/graph';
+import { codePathFilter, deriveEntityId, knowledgeSources, type GraphClient } from '@codegraph/graph';
 import { enrichedSearchV2, rrfFuse, type EnrichedV2Options } from './enrichedSearchV2';
 import { getKnowledgeOps } from './knowledgeClient';
 import { generateEmbedding, isEmbeddingAvailable } from '@codegraph/plugin-nlp';
@@ -18,6 +18,8 @@ const logger = createLogger({ namespace: 'core:unified-search' });
 // ============================================================================
 
 export interface UnifiedSearchResult {
+  id?: string;
+  project?: string | undefined;
   /** Source: 'code' or 'knowledge' */
   source: 'code' | 'knowledge';
   /** Display name */
@@ -67,14 +69,8 @@ export interface UnifiedSearchResponse {
 /**
  * Search code and/or knowledge in parallel and fuse results via RRF.
  *
- * @remarks
- * **scopePaths limitation:** `options.scopePaths` (inherited from {@link EnrichedV2Options})
- * only filters *code* results. Knowledge entities have no path concept — they are stored
- * globally per graph — so `scopePaths` is silently ignored for the knowledge branch.
- * For CGBench this is intentional: each run uses a dedicated graph with a scoped
- * knowledge corpus (deduped by `source` label), so path-scoping is unnecessary.
- * If path-scoped knowledge filtering is needed in the future, it must be implemented
- * inside `searchEntitiesByVector` or as a post-filter here.
+ * Paths filter code, including ABOUT expansion. Project filters knowledge
+ * independently and includes shared entities.
  */
 export async function unifiedSearch(
   query: string,
@@ -100,7 +96,7 @@ export async function unifiedSearch(
           try {
             const { embedding } = await generateEmbedding(query);
             const ops = await getKnowledgeOps(client);
-            return await ops.searchEntitiesByVector(embedding, limit * 2);
+            return await ops.searchEntitiesByVector(embedding, limit * 2, { project: options.project });
           } catch (err) {
             logger.warn(`Knowledge vector search failed: ${err}`);
             return null;
@@ -143,10 +139,11 @@ export async function unifiedSearch(
   if (searchScope === 'knowledge' || codeHits === 0) {
     const results: UnifiedSearchResult[] = (knowledgeResults ?? []).slice(0, limit).map((e, i) => ({
       source: 'knowledge' as const,
-      name: e.text,
+      id: e.id, project: e.project, name: e.text,
       type: e.type,
       score: 1.0 / (60 + i + 1),
       properties: {
+        id: e.id, project: e.project, origin: e.origin, verification: e.verification, evidence: e.evidence,
         confidence: e.confidence,
         relevance: e.relevanceScore,
         createdAt: new Date(e.createdAt).toISOString(),
@@ -173,32 +170,26 @@ export async function unifiedSearch(
     },
   }));
 
-  // Deduplicate knowledge entities by source document (sampleId prefix).
-  // Multiple entities from the same knowledge document all map to the same
-  // knowledge gold ID in scoring — keeping only the top-ranked entity per
-  // source prevents a single document from flooding the fusion pool and
-  // crowding out code golds.
-  const seenKnowledgeSources = new Set<string>();
-  const deduplicatedKnowledge = (knowledgeResults ?? []).filter(e => {
-    const primarySource = e.sampleIds?.[0] ?? `entity:${e.text}`;
-    if (seenKnowledgeSources.has(primarySource)) return false;
-    seenKnowledgeSources.add(primarySource);
-    return true;
+  const seen = new Set<string>();
+  const deduplicatedKnowledge = (knowledgeResults ?? []).flatMap(e => {
+    // Legacy document hits without ids keep the best rank per project and source.
+    const id = e.id ?? deriveEntityId(e.text, e.type, e.project);
+    const key = e.id || !e.sampleIds?.[0] ? id : JSON.stringify([e.project ?? '', e.sampleIds[0]]);
+    if (seen.has(key)) return [];
+    seen.add(key);
+    return [{ ...e, id }];
   });
-
-  if (process.env['CODEGRAPH_DEBUG_RRF'] === '1') {
-    process.stderr.write(`[rrf-debug] knowledge pool after dedup: ${deduplicatedKnowledge.length} unique-source entries\n`);
-  }
 
   const knowledgeList: FusionItem[] = deduplicatedKnowledge.map(e => ({
     source: 'knowledge' as const,
-    id: `knowledge:${e.text}:${e.type}`,
+    id: `knowledge:${e.id}`,
     item: {
       source: 'knowledge' as const,
-      name: e.text,
+      id: e.id, project: e.project, name: e.text,
       type: e.type,
       score: 0,
       properties: {
+        id: e.id, project: e.project, origin: e.origin, verification: e.verification, evidence: e.evidence,
         confidence: e.confidence,
         relevance: e.relevanceScore,
         createdAt: new Date(e.createdAt).toISOString(),
@@ -220,7 +211,7 @@ export async function unifiedSearch(
   const topSampleIds = collectTopSampleIds(knowledgeResults ?? [], 10);
   const crossModalCodeList: FusionItem[] = await expandKnowledgeToCode(
     client,
-    topSampleIds,
+    topSampleIds, options,
   );
 
   if (process.env['CODEGRAPH_DEBUG_RRF'] === '1') {
@@ -314,14 +305,16 @@ function collectTopSampleIds(
  */
 async function expandKnowledgeToCode(
   client: GraphClient,
-  rankedSources: SampleIdRanked[],
+  rankedSources: SampleIdRanked[], options: UnifiedSearchOptions,
 ): Promise<FusionItem[]> {
   if (rankedSources.length === 0) return [];
 
   const cypher = `
     UNWIND $sources AS src
     MATCH (e:Entity)-[r:ABOUT]->(t)
-    WHERE src.sampleId IN coalesce(e.sampleIds, [])
+    WHERE src.sampleId IN ${knowledgeSources('e.sampleIds')} AND NOT t:PendingAbout
+      AND ($project IS NULL OR coalesce(e.scope,-1) IN [-1,$project])
+      AND (size($paths)=0 OR ${codePathFilter('t')})
     RETURN src.bestRank AS srcRank,
            t.name AS name,
            labels(t)[0] AS nodeType,
@@ -340,7 +333,8 @@ async function expandKnowledgeToCode(
       filePath: string | null;
       confidence: number | null;
       crossEncoderScore: number | null;
-    }>(cypher, { params: { sources: rankedSources } });
+    }>(cypher, { params: { sources: rankedSources, project: options.project ?? null,
+      paths: options.scope ? [options.scope] : options.scopePaths ?? [] } });
 
     const seen = new Set<string>();
     const items: FusionItem[] = [];

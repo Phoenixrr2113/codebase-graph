@@ -36,6 +36,7 @@ const logger = createLogger({ namespace: 'nlp:bridge-linker' });
 // ============================================================================
 
 export interface BridgeLinkerInput {
+  project?: string | undefined;
   /** Entity text (from NLP extraction) */
   text: string;
   /** Entity type (from NLP extraction, e.g., 'CodeEntity', 'Technology', 'Concept') */
@@ -51,10 +52,12 @@ export interface BridgeLinkResult {
   skipped: number;
   /** Details of each link created */
   links: Array<{
+    project?: string | undefined;
     entityText: string;
     entityType: string;
     targetLabel: string;
     targetValue: string;
+    targetId?: string;
     confidence: number;
   }>;
 }
@@ -139,6 +142,7 @@ const CODE_NODE_LABELS: Record<string, string> = {
 // ============================================================================
 
 interface CodeSymbol {
+  id?: string | undefined;
   label: string;
   name: string;       // the identifying value (name for most, path for File)
   nameLower: string;   // lowercase for case-insensitive matching
@@ -158,31 +162,17 @@ async function loadCodeSymbolsWithPath(
   limit: number,
 ): Promise<CodeSymbolWithPath[]> {
   const symbols: CodeSymbolWithPath[] = [];
-  const labelQueries: Array<{ label: string; cypher: string }> = [
-    { label: 'Function',  cypher: `MATCH (n:Function)  RETURN n.name AS name, n.filePath AS filePath LIMIT ${limit}` },
-    { label: 'Class',     cypher: `MATCH (n:Class)     RETURN n.name AS name, n.filePath AS filePath LIMIT ${limit}` },
-    { label: 'Interface', cypher: `MATCH (n:Interface) RETURN n.name AS name, n.filePath AS filePath LIMIT ${limit}` },
-    { label: 'Component', cypher: `MATCH (n:Component) RETURN n.name AS name, n.filePath AS filePath LIMIT ${limit}` },
-    { label: 'Type',      cypher: `MATCH (n:Type)      RETURN n.name AS name, n.filePath AS filePath LIMIT ${limit}` },
-    { label: 'Variable',  cypher: `MATCH (n:Variable)  RETURN n.name AS name, n.filePath AS filePath LIMIT ${limit}` },
-    { label: 'File',      cypher: `MATCH (n:File)      RETURN n.filePath AS name, n.filePath AS filePath LIMIT ${limit}` },
-  ];
-
-  for (const { label, cypher } of labelQueries) {
-    try {
-      const result = await client.roQuery<{ name: string; filePath: string | null }>(cypher, { params: {} });
-      for (const row of result.data) {
-        if (row.name) {
-          symbols.push({
-            label,
-            name: row.name,
-            nameLower: row.name.toLowerCase(),
-            filePath: row.filePath ?? null,
-          });
-        }
+  if (!Number.isSafeInteger(limit) || limit < 1) throw new Error('Invalid symbol batch limit');
+  for (const label of Object.keys(CODE_NODE_LABELS)) {
+    const prop = label === 'File' ? 'filePath' : 'name';
+    for (let skip=0;;skip+=limit) {
+      const result = await client.roQuery<{name:string;filePath:string|null}>(
+        `MATCH (n:${label}) RETURN n.${prop} AS name,n.filePath AS filePath,id(n) AS position
+         ORDER BY position SKIP $skip LIMIT $limit`, {params:{skip,limit}});
+      for (const {name,filePath} of result.data) {
+        if (name) symbols.push({label,name,nameLower:name.toLowerCase(),filePath});
       }
-    } catch {
-      logger.debug(`No ${label} nodes found in graph`);
+      if (result.data.length<limit) break;
     }
   }
   return symbols;
@@ -215,6 +205,7 @@ export function findBestMatch<S extends CodeSymbol>(
   minConfidence: number,
 ): Match<S> | null {
   const textLower = entityText.toLowerCase();
+  let tied = false;
   let bestMatch: Match<S> | null = null;
 
   for (const sym of symbols) {
@@ -243,11 +234,14 @@ export function findBestMatch<S extends CodeSymbol>(
     }
 
     if (confidence >= minConfidence && (!bestMatch || confidence > bestMatch.confidence)) {
+      tied = false;
       bestMatch = { symbol: sym, confidence } as Match<S>;
+    } else if (bestMatch && confidence === bestMatch.confidence) {
+      tied = true;
     }
   }
 
-  return bestMatch;
+  return tied ? null : bestMatch;
 }
 
 // ============================================================================
@@ -359,7 +353,7 @@ export async function linkEntitiesToCode(
       entityType: entity.type,
       targetLabel: match.symbol.label,
       targetKey,
-      targetValue: match.symbol.name,
+      project: entity.project, targetValue: match.symbol.name,
       confidence: match.confidence,
       method: 'exact_match',
       ...(crossEncoderScore !== undefined ? { crossEncoderScore } : {}),
@@ -373,7 +367,7 @@ export async function linkEntitiesToCode(
           entityText: entity.text,
           entityType: entity.type,
           targetLabel: match.symbol.label,
-          targetValue: match.symbol.name,
+          project: entity.project, targetValue: match.symbol.name,
           confidence: match.confidence,
         });
         logger.debug(
@@ -422,10 +416,12 @@ export interface EmbeddingLinkResult {
   alreadyLinked: number;
   /** Details of each link created */
   links: Array<{
+    project?: string | undefined;
     entityText: string;
     entityType: string;
     targetLabel: string;
     targetValue: string;
+    targetId?: string;
     confidence: number;
   }>;
 }
@@ -495,8 +491,8 @@ export async function linkByEmbedding(
   const toProcess: typeof candidates = [];
   if (!force) {
     for (const entity of candidates) {
-      const existing = await kgOps.getAboutEdgesForEntity(entity.text, entity.type, 1);
-      if (existing.length > 0) {
+      const existing = await kgOps.getAboutEdgesForEntity(entity.text, entity.type, 10000, entity.project);
+      if (existing.some(link => link.entityId === entity.id)) {
         result.alreadyLinked++;
         result.skipped++;
         continue;
@@ -540,7 +536,7 @@ export async function linkByEmbedding(
           }
 
           // Vector search across all code node types, find the best match
-          let bestMatch: { nodeType: string; name: string; similarity: number } | null = null;
+          let bestMatch: { id: string; nodeType: string; name: string; similarity: number } | null = null;
 
           for (const nodeType of VECTOR_NODE_TYPES) {
             const hits = await ops.searchByVector(nodeType, embResult.embedding, 1);
@@ -553,7 +549,7 @@ export async function linkByEmbedding(
               if (similarity >= threshold && (!bestMatch || similarity > bestMatch.similarity)) {
                 bestMatch = {
                   nodeType,
-                  name: hit.name,
+                  id: hit.id, name: hit.name,
                   similarity,
                 };
               }
@@ -588,14 +584,14 @@ export async function linkByEmbedding(
         }
 
         // Create ABOUT edge with embedding_similarity method
-        const targetKey = CODE_NODE_LABELS[bestMatch.nodeType] ?? 'name';
+        const targetKey = 'id';
 
         const aboutInput: AboutEdgeInput = {
           entityText: entity.text,
           entityType: entity.type,
           targetLabel: bestMatch.nodeType,
           targetKey,
-          targetValue: bestMatch.name,
+          project: entity.project, targetValue: bestMatch.id,
           confidence: bestMatch.similarity,
           method: 'embedding_similarity',
         };
@@ -608,7 +604,7 @@ export async function linkByEmbedding(
               entityText: entity.text,
               entityType: entity.type,
               targetLabel: bestMatch.nodeType,
-              targetValue: bestMatch.name,
+              project: entity.project, targetValue: bestMatch.name, targetId: bestMatch.id,
               confidence: bestMatch.similarity,
             });
             logger.debug(

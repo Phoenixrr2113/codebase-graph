@@ -1,16 +1,4 @@
-/**
- * searchFactsByVector Unit Tests
- *
- * Tests the HNSW fact embedding search on RELATES_TO edges.
- * Uses a mock GraphClient so no FalkorDB instance is required.
- *
- * Coverage:
- * - HNSW path (db.idx.vector.queryEdges succeeds)
- * - Empty result set
- * - Silent catch on HNSW failure (method returns [])
- * - Limit forwarded as $k parameter
- */
-
+/** Vector availability and ranking after resolving each pair. */
 import { describe, it, expect, vi } from 'vitest';
 import type { GraphClient, QueryResult } from '../client';
 import { createKnowledgeOperations, type FactSearchResult } from '../knowledge-operations';
@@ -21,6 +9,8 @@ import { createKnowledgeOperations, type FactSearchResult } from '../knowledge-o
 
 function makeFactRow(overrides?: Partial<FactSearchResult>): FactSearchResult {
   return {
+    headId:overrides?.headText ?? 'Alice', tailId:overrides?.tailText ?? 'JWT',
+    effectiveAt:overrides?.validAt ?? 1700000000000,
     headText: 'Alice',
     headType: 'Person',
     tailText: 'JWT',
@@ -40,7 +30,8 @@ function makeClient(
   roQueryImpl: (...args: unknown[]) => Promise<QueryResult<unknown>>
 ): GraphClient {
   return {
-    roQuery: vi.fn(roQueryImpl),
+    roQuery: vi.fn((query:string,...args:unknown[])=>query.includes('db.indexes') ?
+      Promise.resolve({data:[{options:{fact_embedding:{dimension:3}}}]}) : roQueryImpl(query,...args)),
     query: vi.fn().mockResolvedValue({ data: [] }),
     ensureIndexes: vi.fn().mockResolvedValue(undefined),
     close: vi.fn().mockResolvedValue(undefined),
@@ -55,7 +46,7 @@ function makeClient(
 describe('searchFactsByVector', () => {
   it('returns facts from HNSW index when available', async () => {
     const rows: FactSearchResult[] = [
-      makeFactRow({ score: 0.95 }),
+      makeFactRow({ score: 0.15 }),
       makeFactRow({ headText: 'Bob', tailText: 'OAuth', fact: 'Bob uses OAuth', score: 0.75 }),
     ];
 
@@ -70,16 +61,12 @@ describe('searchFactsByVector', () => {
     expect(result[1]!.tailText).toBe('OAuth');
   });
 
-  it('passes limit as k parameter to the Cypher query', async () => {
-    const client = makeClient(() => Promise.resolve({ data: [] } as QueryResult<FactSearchResult>));
-    const kg = createKnowledgeOperations(client);
-
-    await kg.searchFactsByVector([0.5], 7);
-
-    const mockRoQuery = client.roQuery as ReturnType<typeof vi.fn>;
-    expect(mockRoQuery).toHaveBeenCalledOnce();
-    const callOpts = mockRoQuery.mock.calls[0]![1] as { params: Record<string, unknown> };
-    expect(callOpts.params['k']).toBe(7);
+  it('applies the limit after resolving current facts and ranking distances', async () => {
+    const data=Array.from({length:9},(_,i)=>makeFactRow({headText:'Person'+i,score:0.9-i/10}));
+    const client=makeClient(async()=>({data,metadata:[]}));
+    const rows=await createKnowledgeOperations(client).searchFactsByVector([1,0,0],7);
+    expect(rows).toHaveLength(7);
+    expect(rows[0]?.headText).toBe('Person8');
   });
 
   it('returns empty array when no facts match', async () => {
@@ -118,7 +105,7 @@ describe('searchFactsByVector', () => {
     const client = makeClient(() => Promise.resolve({ data: [row] } as QueryResult<FactSearchResult>));
     const kg = createKnowledgeOperations(client);
 
-    const result = await kg.searchFactsByVector([0.3, 0.4, 0.5]);
+    const result = await kg.searchFactsByVector([0.3, 0.4, 0.5],10,{at:1700100000000});
 
     expect(result).toHaveLength(1);
     const r = result[0]!;

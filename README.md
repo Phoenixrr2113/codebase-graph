@@ -1,6 +1,6 @@
 # ![Pin and thread](apps/web/public/icon.svg) Red Pushpin (formerly CodeGraph)
 
-**Already installed?** Keep `@agntk/codegraph-mcp`, both commands (`codegraph-mcp` and `codegraph-dashboard`), your MCP configuration, `CODEGRAPH_*` settings and `.codegraph` data. The repository stays at `Phoenixrr2113/codebase-graph`. No reinstall or migration is needed.
+**Already installed?** Keep `@agntk/codegraph-mcp`, both commands (`codegraph-mcp` and `codegraph-dashboard`), your MCP configuration, `CODEGRAPH_*` settings and `.codegraph` data. The repository stays at `Phoenixrr2113/codebase-graph`. The rename alone requires no reinstall. For embedded upgrades from 0.1.0, follow the storage warning below.
 
 [![CI](https://github.com/Phoenixrr2113/codebase-graph/actions/workflows/ci.yml/badge.svg)](https://github.com/Phoenixrr2113/codebase-graph/actions/workflows/ci.yml)
 [![CodeQL](https://github.com/Phoenixrr2113/codebase-graph/actions/workflows/codeql.yml/badge.svg)](https://github.com/Phoenixrr2113/codebase-graph/actions/workflows/codeql.yml)
@@ -33,6 +33,25 @@ The public npm package is `@agntk/codegraph-mcp`. Version `0.1.0` provides the `
 - Runs with embedded FalkorDBLite on Linux x64 and Apple silicon macOS, or an external FalkorDB service on any supported Node.js platform.
 - Explores exact graph totals in Files or Symbols view with most-connected-first windows, Previous/Next paging, append-style loading, in-place neighbor expansion, and a Files-view toggle for unresolved external modules.
 - Exposes `analyze`, `codebase`, `knowledge`, `query`, and `search` MCP tools.
+
+## Changes since 0.1.0
+
+- Give an entity a `project` to separate identical titles. Omit it for shared knowledge. Supply `headProject` and `tailProject` independently on relationships. Missing or ambiguous endpoints fail. Imports batch distinct keys and report invalid entity or fact vectors by row. Each indexed field, including the generated ID, must fit in 4,096 UTF-8 bytes. Existing IDs stay unchanged. New shared keys with colons use an unambiguous tuple.
+- Use `details: true` for stable entity IDs, all supporting sources, proof and metadata. IDs cannot identify different keys. Resolution, merges, conflict checks, search and the dashboard distinguish projects. Reads span the graph by default. A project filter includes shared knowledge and provides no access control. Code paths also constrain results reached through ABOUT.
+- Source, type, text and time filters combine before the limit. Source errors surface. Stores keep source labels. Reads flatten nested sources and the next write removes duplicates. Resolution respects the selected source. Project-scoped resolution leaves shared entities alone. Graph detail and neighbors preserve parallel edges and their direction.
+- Recall follows both directions. With a named subject, the other endpoint appears as `head` or `tail`. Use `direction` to narrow it. Validity starts inclusively and ends at invalidation, forgetting or expiry. Timelines show activity under the same rule, including incoming facts.
+- Each source keeps its own version, dates, reason, confidence and evidence. A source filter selects the matching version for correction. Use a unique `requestId` or source and turn for retries. For corrections, pass `correction: true` and the returned `version` in `replaces`. Only the final replacement competes by start time. Moving green from Tuesday to Thursday leaves Monday’s blue in effect until Thursday. Explicit ends and forgetting deadlines still leave gaps.
+- Knowledge replies use compact JSON. Reads default to 20 rows. Repeat with `offset` set to `nextOffset` for the remaining rows or links. Source and proof previews cover up to two per result. Use `details: true` for all of them. Speaker evidence comes from the mention.
+- On structured store, pass `code: {project: "app", path: "src/limits.ts", symbol: "cap"}` to link the entity or relationship head. Omit the symbol for a file. The code project defaults to the entity or head project, then to the sole active project. Otherwise only the link is refused. Typed recall reports the pending count. Missing or ambiguous references stay pending for a later index. Relationships accept `reason` and `validAt` alongside `fact` and `source`.
+- Scoped writes respect the project. Maintenance is global and rejects filters before any change. Statistics reject filters. Unsupported argument names are reported. Text search remains available offline.
+- Conversation `turns` accept `id`, `text`, optional `speaker` and `time`. Facts and SAID links keep source and turn details. Missing dates stay unknown in `validAt`. In detailed results `effectiveAt` uses recording time for undated facts. Replaying a turn is safe. Source filters return matching evidence. Speaker results describe Person mentions only and imply neither agreement nor ownership.
+- Origin distinguishes stated and extracted claims. Both start unverified regardless of confidence. Verification requires explicit evidence. Old trust fields read as unknown.
+- ABOUT uses symbol IDs, file paths or a unique name. Merges preserve sources, turns and separate proofs. Single-file, incremental and full refresh preserve links in both directions, report missing targets and retry until they return. Watcher deletes stage links for recovery. Deactivation keeps the graph. Deleting the indexed project discards its links. Git credits introductions only when the declaration appears in the change. Failed Git writes retry from the last successful commit. Unreadable folders and files over 512 KiB stop refresh before replacement. A full refresh updates files in place. Failed file and Git writes return errors. Reindex reports connection failures. Rust method lookup requires a known receiver and a unique matching declaration. Caller lists may be incomplete.
+- Filtered typed recall refreshes only matching identities. Vector lookup without an index returns an empty list. Use `query` for read-only Cypher. The watcher follows known files. Run incremental reindex for new files or commits.
+
+Embedded storage also starts on Apple silicon with macOS 27.
+
+**Compatible graphs** adopt the new key during index setup. This requires a readable database. The old embedded 0.1.0 snapshot requires a fresh index. Existing entities stay shared. Keep a copy before opening an older graph. Previously merged identities, missing facts and lost links require original evidence to reconstruct.
 
 ## Choose how to start
 

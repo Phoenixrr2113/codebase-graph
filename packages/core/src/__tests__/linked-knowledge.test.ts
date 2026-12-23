@@ -31,7 +31,8 @@ const MOCK_VECTOR_HIT = {
 // Access mocked implementations via vi.mocked() after import.
 // ---------------------------------------------------------------------------
 
-vi.mock('@codegraph/graph', () => ({
+vi.mock('@codegraph/graph', async importOriginal => ({
+  ...await importOriginal<typeof import('@codegraph/graph')>(),
   createOperations: vi.fn().mockReturnValue({
     searchByVector: vi.fn().mockResolvedValue([
       {

@@ -996,6 +996,29 @@ function resolveRustUseImports(
   return { itemByName, moduleFileByName };
 }
 
+// Walk outward from the call. Only preceding bindings in enclosing blocks
+// are visible, and an untyped local hides the parameter even if unresolved.
+function localReceiver(call: SyntaxNode, body: SyntaxNode, name: string, parameter?: string): string | undefined {
+  for (let child = call; child.parent && child.startIndex !== body.startIndex; child = child.parent) {
+    const scope = child.parent;
+    if (scope.type === 'block') {
+      for (let prev = child.previousNamedSibling; prev; prev = prev.previousNamedSibling) {
+        if (prev.type !== 'let_declaration') continue;
+        const pattern = prev.childForFieldName('pattern');
+        if (!pattern || !pattern.text.split(/\W+/).includes(name)) continue;
+        if (pattern.text !== name) return;
+        const type = prev.childForFieldName('type')?.text.match(/(\w+)(?:<.*>)?$/)?.[1];
+        const value = prev.childForFieldName('value');
+        return type ?? (value?.type === 'identifier' && /^[A-Z]/.test(value.text) ? value.text : undefined);
+      }
+    } else if (['closure_expression','for_expression','match_arm','if_expression','while_expression','function_item'].includes(scope.type)) {
+      const binding = scope.childForFieldName('pattern') ?? scope.childForFieldName('parameters') ?? scope.childForFieldName('condition');
+      if (binding?.text.split(/\W+/).includes(name) && (scope.type !== 'if_expression' && scope.type !== 'while_expression' || binding.text.includes('let '))) return;
+    }
+  }
+  return parameter;
+}
+
 /**
  * Extract function/method calls from Rust AST.
  *
@@ -1036,6 +1059,15 @@ export function extractCalls(
     const callerNameNode = funcNode.childForFieldName('name');
     if (!callerNameNode) continue;
     const callerName = callerNameNode.text;
+    const fromId = functions.find(f => f.name === callerName && f.startLine === funcNode.startPosition.row + 1)?.id;
+    const receiverTypes = new Map<string,string>();
+    for (const param of funcNode.childForFieldName('parameters')?.namedChildren ?? []) {
+      const name = param.childForFieldName('pattern')?.text;
+      const type = param.childForFieldName('type')?.text.match(/(\w+)(?:<.*>)?$/)?.[1];
+      if (name && type) receiverTypes.set(name, type);
+    }
+    const impl = funcNode.parent?.parent;
+    if (impl?.type === 'impl_item') receiverTypes.set('self', resolveImplTargetName(impl) ?? '');
 
     const bodyNode = funcNode.childForFieldName('body');
     if (!bodyNode) continue;
@@ -1072,6 +1104,13 @@ export function extractCalls(
       if (RUST_BUILTINS.has(calleeName)) continue;
 
       const line = callNode.startPosition.row + 1;
+
+      if (fnNode.type === 'field_expression' || (qualifier && /^[A-Z]/.test(qualifier) && (qualifier === 'Self' || itemByName.has(qualifier) || functions.some(f => f.scopeKey === 'Impl:' + qualifier)))) {
+        const receiver = fnNode.childForFieldName('value')?.text ?? '';
+        const rustReceiver = qualifier === 'Self' ? receiverTypes.get('self') : qualifier ?? localReceiver(callNode,bodyNode,receiver,receiverTypes.get(receiver));
+        calls.push({ callerName, calleeName, line, filePath, ...(fromId && {fromId}), rustReceiver: rustReceiver ?? '' });
+        continue;
+      }
 
       // Same-file calls always win, and never carry calleeFilePath (absent
       // means same-file per the CallReference contract).

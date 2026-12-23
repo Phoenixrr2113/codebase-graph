@@ -198,9 +198,10 @@ function parseGraphNode(value: unknown): GraphNodeData {
   const startLine = typeof value.startLine === 'number' ? value.startLine : undefined
   const degree = typeof value.degree === 'number' ? value.degree : undefined
 
+  const project = value.project ?? data.project
   return {
     id: value.id,
-    label,
+    label: type === 'Entity' && typeof project === 'string' && project ? `${label} (${project})` : label,
     type,
     properties: {
       ...data,

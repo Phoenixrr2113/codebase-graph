@@ -21,12 +21,12 @@ import type { GraphClient } from '@codegraph/graph';
  */
 export async function searchImpl(
   query: string,
-  options?: { limit?: number; scope?: string; client?: GraphClient },
+  options?: { project?: string; limit?: number; scope?: string; client?: GraphClient },
 ): Promise<EnrichedV2Result> {
   const client = options?.client ?? await getGraphClient();
 
   const opts: EnrichedV2Options = {
-    limit: options?.limit ?? 20,
+    project: options?.project, limit: options?.limit ?? 20,
   };
 
   if (options?.scope && options.scope !== 'all') {

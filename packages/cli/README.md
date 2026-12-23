@@ -129,3 +129,7 @@ Print MCP server startup guidance.
 ## Provider configuration
 
 Embedding provider resolution is explicit configuration, then `CODEGRAPH_EMBEDDING_PROVIDER`, then `VOYAGE_API_KEY`, then `OPENROUTER_API_KEY`, then local. Valid explicit values are `local`, `voyage`, `openrouter`, and `none`. Voyage reranking is optional; without a supported key, search keeps fallback scores. Jina is not supported.
+
+## Knowledge and indexing
+
+Linking preserves each entity’s project and uses stable symbol IDs, paths or unambiguous names. Reindex incrementally for new files and commits because the watcher follows known files. Full reindex reports targets that could not be restored.

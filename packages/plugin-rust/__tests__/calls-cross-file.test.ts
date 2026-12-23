@@ -34,6 +34,11 @@ function parseCode(code: string): Parser.SyntaxNode {
 }
 
 describe('Rust extractCalls: cross-file resolution', () => {
+  it('keeps the declared receiver of a method call', () => {
+    const calls = extractCalls(parseCode('fn use_arg(a: &Arg){ a.check(); }'), join(dir,'lib.rs'));
+    expect(calls[0]?.rustReceiver).toBe('Arg');
+  });
+
   beforeAll(() => {
     parser = new Parser();
     parser.setLanguage(Rust as any);
