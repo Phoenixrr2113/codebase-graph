@@ -1,8 +1,16 @@
-import { beforeEach, expect, it } from 'vitest';
-import { closeGraphClient, getGraphClient, getKnowledgeOps, resetKnowledgeOps } from '@codegraph/core';
+import { beforeEach, expect, it, vi } from 'vitest';
+import { codeGraphService, closeGraphClient, getGraphClient, getKnowledgeOps, resetKnowledgeOps } from '@codegraph/core';
 import { useEmbeddedSandbox } from '../../../../scripts/__tests__/embedded-sandbox';
+import { searchCode } from '../tools/searchCode';
 import { handleKnowledge } from '../personas/knowledge';
 import { handleQueryKnowledge, handleStoreRelationship } from '../tools/knowledge';
+
+// Only supply the query embedding. Search and storage use the embedded graph.
+vi.mock('@codegraph/plugin-nlp', async importOriginal => ({
+  ...await importOriginal<typeof import('@codegraph/plugin-nlp')>(),
+  isEmbeddingAvailable: () => true,
+  generateEmbedding: async () => ({ embedding: [1, 0, 0] }),
+}));
 
 useEmbeddedSandbox(async () => {
   resetKnowledgeOps();
@@ -11,6 +19,7 @@ useEmbeddedSandbox(async () => {
 
 const edge = { headText: 'Plan', headType: 'Decision', tailText: 'Quartz', tailType: 'Technology', type: 'USES' };
 beforeEach(async () => {
+  await (await getGraphClient()).ensureIndexes({ embeddingDim: 3 });
   const ops = await getKnowledgeOps();
   await (await getGraphClient()).query('MATCH (n:Entity) DETACH DELETE n');
   await ops.createEntity({ text: 'Plan', type: 'Decision', sampleId: 'east' });
@@ -51,4 +60,45 @@ it('retains the advertised source on structured store', async () => {
   expect(result).toMatchObject({ text: 'Window' });
   expect(await handleKnowledge({ action: 'query_knowledge', source: 'north' }))
     .toMatchObject({ count: 1, entities: [{ text: 'Window' }] });
+});
+
+it('preserves two project identities across store, search, resolution, recall, bridges, timeline and dashboard', async () => {
+  const db = await getGraphClient();
+  const ops = await getKnowledgeOps();
+  const type = 'Decision';
+  const source = 'notes';
+  for (const project of ['east', 'west']) {
+    const id = project + '-plan';
+    const text = project === 'east' ? 'window' : 'Window';
+    await handleKnowledge({ action: 'store', type, source, project, id, text: 'Window' });
+    if (text === 'window') await handleKnowledge({ action: 'store', type, source, project, text });
+    expect(await handleKnowledge({ action: 'store', ...edge, headText: text, headProject: project, fact: project, source }))
+      .toMatchObject({ stored: true });
+    await db.query("CREATE (:Function {id:$project, name:'choose'})", { params: { project } });
+    expect(await ops.createAboutEdge({ entityText: text, entityType: type, project, targetKey: 'id',
+      targetLabel: 'Function', targetValue: project, confidence: 1, method: 'manual' })).toBe(true);
+  }
+  expect(await handleKnowledge({ action: 'resolve_entities', project: 'east', source })).toMatchObject({ merged: 1, llmCalls: 0 });
+  expect(await handleKnowledge({ action: 'query_knowledge', textContains: 'Window', source, type })).toMatchObject({ count: 2 });
+  for (const project of ['east', 'west']) {
+    const id = project + '-plan';
+    const args = { action: 'recall', type, text: 'Window', project };
+    expect(await handleKnowledge({ action: 'query_knowledge', type, project, source }))
+      .toMatchObject({ count: 1, entities: [{ id, project, verification: 'unverified', origin: 'stated' }] });
+    expect(await handleKnowledge(args)).toMatchObject({
+      relationships: [{ headId: id, headProject: project, fact: project }],
+      bridges: [{ entityId: id, project, targetId: project }],
+    });
+    expect(await handleKnowledge({ ...args, timeline: true })).toMatchObject({ timeline: [{ headId: id, fact: project }] });
+  }
+  await db.query("MATCH (e:Entity {text:'Window'}) SET e.embedding=vecf32([1,0,0])");
+  const search = await searchCode({ query: 'Window', searchScope: 'knowledge' });
+  expect(search.results.map(hit => hit.id).sort()).toEqual(['east-plan', 'west-plan']);
+  const selected = await searchCode({ query: 'Window', searchScope: 'knowledge', project: 'east' });
+  expect(selected.results).toMatchObject([{ id: 'east-plan', project: 'east' }]);
+  expect(await codeGraphService.getEntityWithConnections('east-plan')).toMatchObject({
+    entity: { id: 'east-plan', data: { project: 'east' } },
+  });
+  const graph = await codeGraphService.getFullGraph(100);
+  expect(graph.nodes.filter(n => n.displayName === 'Window').map(n => n.id).sort()).toEqual(['east-plan', 'west-plan']);
 });

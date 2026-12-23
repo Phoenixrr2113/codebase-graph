@@ -146,7 +146,7 @@ export const indexPersonaDefinition: ToolDefinition = {
 **Actions:**
 - **configure**: View and manage active codebases. First-time setup.
   Params: projectAction (list|set|add|remove|status), projects (string[], auto-detected if omitted)
-- **reindex**: Re-index codebase (incremental or full).
+- **reindex**: The watcher follows known files. Run incremental reindex for new files or commits. Full reindex restores ABOUT links by symbol ID or path. Git introduction requires declaration evidence.
   Params: mode (incremental|full), scope (optional file/directory path), historySince (optional ISO 8601 cutoff), historyMaxCommits (optional initial-backfill ceiling)
 - **status**: Get current indexing status (file/function/class counts, last indexed).
   Params: repo (optional repository path)
@@ -424,7 +424,9 @@ export async function handleIndex(args: Record<string, unknown>): Promise<unknow
             ).catch(() => ({ data: [] as Array<{ filePath: string; lastModified: string }> })),
             client.roQuery<{ text: string; type: string; createdAt: number }>(
               `MATCH (e:Entity)
-               RETURN e.text AS text, e.type AS type, e.createdAt AS createdAt
+               RETURN e.id AS id, CASE WHEN coalesce(e.scope,-1)=-1 THEN '' ELSE e.scope END AS project,
+                coalesce(e.origin,'unknown') AS origin, coalesce(e.verification,'unknown') AS verification,
+                e.text AS text, e.type AS type, e.createdAt AS createdAt
                ORDER BY e.createdAt DESC LIMIT $limit`,
               { params },
             ).catch(() => ({ data: [] as Array<{ text: string; type: string; createdAt: number }> })),

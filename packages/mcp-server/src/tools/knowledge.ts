@@ -12,7 +12,7 @@
  * - get_knowledge_stats: Memory statistics (counts, relevance, age)
  */
 
-import { knowledgeService, getKnowledgeOps, getGraphClient } from '@codegraph/core';
+import { knowledgeService, getKnowledgeOps } from '@codegraph/core';
 import { generateEmbedding, isEmbeddingAvailable } from '@codegraph/plugin-nlp';
 import { createLogger, toErrorMessage } from '@codegraph/logger';
 import type { ToolDefinition } from './router';
@@ -23,12 +23,33 @@ const logger = createLogger({ namespace: 'MCP:Knowledge' });
 // Tool Definitions
 // ============================================================================
 
+export const scopeFields = {
+  project: { type: 'string', description: 'Knowledge project. Reads include shared entities. This filter does not control access.' },
+};
+export const writeFields = {
+  id: { type: 'string', description: 'Stable entity ID. Reuse only for the same project, text and type.' },
+  headProject: { type: 'string', description: 'Head project. Omit for a shared head.' },
+  tailProject: { type: 'string', description: 'Tail project. Omit for a shared tail.' },
+  validAt: { type: 'string', description: 'ISO effective date. Earlier assertions fill historical intervals.' },
+  correction: { type: 'boolean', description: 'Withdraw and replace the assertion covering validAt, preserving its interval.' },
+  verification: { type: 'string', enum: ['verified','unverified'], description: 'Defaults to unverified. Verification requires evidence, independent of confidence.' },
+  evidence: { type: 'string', description: 'Reference to evidence checked by the caller.' },
+};
+export const directionField = { type: 'string', enum: ['incoming','outgoing','both'], description: 'Both directions by default. Results preserve stored direction.' };
+export const turnsField = {
+  type: 'array', description: 'Structured conversation instead of text. Missing times remain unknown.',
+  items: { type: 'object', required: ['id','text'], properties: {
+    id: { type: 'string' }, text: { type: 'string' }, speaker: { type: 'string' }, time: { type: 'string', format: 'date-time' },
+  } },
+};
+
 export const storeEntityToolDefinition: ToolDefinition = {
   name: 'store_entity',
-  description: 'Store an entity in the knowledge graph. Deduplicates by text+type — if an entity with the same text and type exists, it is updated instead of duplicated.',
+  description: 'Store a shared or project entity. The first ID for the same project, text and type is kept.',
   inputSchema: {
     type: 'object',
     properties: {
+      ...scopeFields, id: writeFields.id, verification: writeFields.verification, evidence: writeFields.evidence, source: { type: 'string' },
       text: {
         type: 'string',
         description: 'Entity text/name (e.g., "Randy", "Project Alpha", "Use Kuzu for storage")',
@@ -52,10 +73,11 @@ export const storeEntityToolDefinition: ToolDefinition = {
 
 export const storeRelationshipToolDefinition: ToolDefinition = {
   name: 'store_relationship',
-  description: 'Store a relationship between two entities in the knowledge graph. Entities are referenced by text+type and auto-created if they don\'t exist. Deduplicates existing relationships.',
+  description: 'Store a fact between existing entities. Missing or ambiguous endpoints fail. Changes keep history and retries add sources.',
   inputSchema: {
     type: 'object',
     properties: {
+      ...writeFields, source: { type: 'string' }, properties: { type: 'object' },
       headText: {
         type: 'string',
         description: 'Source entity text (e.g., "Randy")',
@@ -95,6 +117,7 @@ export const storeFactToolDefinition: ToolDefinition = {
   inputSchema: {
     type: 'object',
     properties: {
+      ...scopeFields, source: { type: 'string' },
       text: {
         type: 'string',
         description: 'Natural language text to extract knowledge from (e.g., "Randy decided to use Kuzu for graph storage because it supports vector search")',
@@ -113,10 +136,11 @@ export const queryKnowledgeToolDefinition: ToolDefinition = {
   description:
     'Search the knowledge graph for entities. Filter by type, text content, source/provenance, ' +
     'or use semantic search to find entities by meaning. Returns matching entities with their ' +
-    'confidence and relevance scores.',
+    'ID, project, origin, verification, confidence and relevance. Filters combine before the limit. A failed source lookup returns an error.',
   inputSchema: {
     type: 'object',
     properties: {
+      ...scopeFields, direction: directionField, relationType: { type: 'string' },
       type: {
         type: 'string',
         description: 'Filter by entity type (e.g., "Person", "Decision", "Project")',
@@ -142,11 +166,7 @@ export const queryKnowledgeToolDefinition: ToolDefinition = {
       at: {
         type: 'string',
         description:
-          'ISO timestamp for point-in-time filtering. When combined with `semanticQuery`, ' +
-          'restricts results to entities that have at least one RELATES_TO edge active at ' +
-          'this moment (valid_at <= at < invalid_at). Use for queries like "what was true ' +
-          'about X on 2025-12-15?". Without this, semantic search returns the closest match ' +
-          'across all time.',
+          'ISO time. Require an active fact at this instant. Validity includes the start and excludes invalidation, forgetting and expiry.',
       },
       limit: {
         type: 'number',
@@ -158,10 +178,11 @@ export const queryKnowledgeToolDefinition: ToolDefinition = {
 
 export const recallToolDefinition: ToolDefinition = {
   name: 'recall',
-  description: 'Recall everything known about an entity — returns all currently-valid relationships where the entity appears as head or tail. Like asking "what do I know about X?" Supports temporal queries: use `at` for point-in-time, `from`/`to` for range queries, `timeline` for full history, `minRelevance` for relevance-weighted search.',
+  description: 'Typed recall refreshes relevance. Use query for read-only Cypher. Read current facts in both directions. Use `at` for an instant, `from` and `to` for changes, or `timeline` for history. Speaker results show mentions and do not imply agreement or ownership.',
   inputSchema: {
     type: 'object',
     properties: {
+      ...scopeFields, direction: directionField, source: { type: 'string' },
       text: {
         type: 'string',
         description: 'Entity text to recall (e.g., "Randy", "Project Alpha")',
@@ -208,7 +229,7 @@ export const recallToolDefinition: ToolDefinition = {
       },
       speaker: {
         type: 'string',
-        description: 'Query by speaker — returns entities mentioned by this person during conversation ingestion (e.g., "Alice")',
+        description: 'Query by speaker — shows mentions and their source, without implying agreement or ownership (e.g., "Alice")',
       },
     },
     required: ['text'],
@@ -247,10 +268,11 @@ export const ingestConversationToolDefinition: ToolDefinition = {
     'Ingest a multi-turn conversation into the knowledge graph. Runs the full episodic pipeline: ' +
     'chunk into episodes → extract entities/relationships per episode with sliding context for ' +
     'pronoun resolution → store with embeddings → deduplicate via entity resolution. ' +
-    'Handles chat transcripts, meeting notes, Slack threads, etc.',
+    'Supply text or turns with id, text, optional speaker and time. Missing times stay unknown. SAID records a mention only.',
   inputSchema: {
     type: 'object',
     properties: {
+      ...scopeFields, turns: turnsField,
       text: {
         type: 'string',
         description:
@@ -273,16 +295,17 @@ export const ingestConversationToolDefinition: ToolDefinition = {
         description: 'Optional LLM model override for extraction (default: auto-selected based on provider)',
       },
     },
-    required: ['text'],
+
   },
 };
 
 export const resolveEntitiesToolDefinition: ToolDefinition = {
   name: 'resolve_entities',
-  description: 'Run on-demand entity resolution (deduplication) on the knowledge graph. Uses 3-tier matching: exact text → embedding similarity → LLM verification. Merges duplicate entities by transferring relationships and ABOUT edges to the canonical entity.',
+  description: 'Resolve duplicates within each project, optionally restricted to a source. Uses 3-tier matching: exact text → embedding similarity → LLM verification. Merges duplicate entities by transferring relationships and ABOUT edges to the canonical entity.',
   inputSchema: {
     type: 'object',
     properties: {
+      ...scopeFields, source: { type: 'string' },
       autoMergeThreshold: {
         type: 'number',
         description: 'Minimum similarity for automatic merge without LLM (default: 0.95)',
@@ -304,6 +327,7 @@ export const addDocumentToolDefinition: ToolDefinition = {
   inputSchema: {
     type: 'object',
     properties: {
+      ...scopeFields,
       input: {
         type: 'string',
         description: 'File path, URL, or raw text to ingest',
@@ -360,9 +384,47 @@ export const knowledgeToolDefinitions: ToolDefinition[] = [
 // Tool Handlers
 // ============================================================================
 
+function optionalText(value: unknown): string | undefined {
+  if (value == null) return undefined;
+  if (typeof value !== 'string' || !value.trim()) throw new Error('Expected a nonempty string');
+  return value;
+}
+
+function time(value: unknown): number {
+  const parsed = typeof value === 'number' ? value : Date.parse(optionalText(value) ?? '');
+  if (!Number.isSafeInteger(parsed)) throw new Error('Invalid date');
+  return parsed;
+}
+
+function evidenceFields(args: Record<string, unknown>): {
+  sampleId?: string; verification?: 'verified' | 'unverified'; evidence?: string; properties?: Record<string, unknown>;
+} {
+  const source = optionalText(args.source);
+  const evidence = optionalText(args.evidence);
+  const verification = args.verification;
+  if (verification !== undefined && verification !== 'verified' && verification !== 'unverified') throw new Error('Invalid verification');
+  return { ...(source ? { sampleId: source } : {}), ...(evidence ? { evidence } : {}),
+    ...(verification ? { verification } : {}), ...(args.properties ? { properties: args.properties as Record<string,unknown> } : {}) };
+}
+
+function relationshipFilters(args: Record<string, unknown>): NonNullable<Parameters<typeof knowledgeService.queryAtPointInTime>[1]> {
+  const direction = args.direction;
+  if (direction != null && direction !== 'both' && direction !== 'incoming' && direction !== 'outgoing') throw new Error('Invalid direction');
+  return {
+    ...(args.project != null ? { project: optionalText(args.project) } : {}),
+    ...(args.source != null ? { source: optionalText(args.source) } : {}),
+    ...(args.relationType != null ? { relationType: optionalText(args.relationType) } : {}),
+    ...(direction ? { direction } : {}),
+    ...(args.limit != null ? { limit: args.limit as number } : {}),
+  };
+}
+
 export async function handleStoreEntity(args: Record<string, unknown>) {
   try {
-    const opts: { confidence?: number; properties?: Record<string, unknown> } = {};
+    const opts: NonNullable<Parameters<typeof knowledgeService.storeEntity>[2]> = {
+      ...evidenceFields(args), project: optionalText(args.project),
+    };
+    if (args.id != null) opts.id = optionalText(args.id)!;
     if (args.confidence != null) opts.confidence = args.confidence as number;
     if (args.properties != null) opts.properties = args.properties as Record<string, unknown>;
     const result = await knowledgeService.storeEntity(args.text as string, args.type as string, opts);
@@ -375,7 +437,12 @@ export async function handleStoreEntity(args: Record<string, unknown>) {
 
 export async function handleStoreRelationship(args: Record<string, unknown>) {
   try {
-    const opts: { confidence?: number; fact?: string } = {};
+    const opts: NonNullable<Parameters<typeof knowledgeService.storeRelationship>[5]> = {
+      ...evidenceFields(args), headProject: optionalText(args.headProject), tailProject: optionalText(args.tailProject),
+    };
+    if (args.validAt != null) opts.validAt = time(args.validAt);
+    if (args.correction != null && typeof args.correction !== 'boolean') throw new Error('Invalid correction flag');
+    opts.correction = args.correction === true;
     if (args.confidence != null) opts.confidence = args.confidence as number;
     if (args.fact != null) opts.fact = args.fact as string;
     return await knowledgeService.storeRelationship(
@@ -393,7 +460,9 @@ export async function handleStoreFact(args: Record<string, unknown>) {
   try {
     // Dynamic import to avoid requiring @codegraph/plugin-nlp when not using this tool
     const { extractAndStore } = await import('@codegraph/plugin-nlp');
-    const opts: { model?: string } = {};
+    const opts: { model?: string; project?: string; source?: string } = {};
+    if (args.source != null) opts.source = optionalText(args.source)!;
+    if (args.project != null) opts.project = optionalText(args.project)!;
     if (args.model != null) opts.model = args.model as string;
     return await knowledgeService.storeFact(args.text as string, extractAndStore, opts);
   } catch (error) {
@@ -410,171 +479,39 @@ export async function handleQueryKnowledge(args: Record<string, unknown>) {
   try {
     const limit = (args.limit as number | undefined) ?? 20;
 
-    // Semantic search path: embed the query and search by vector
-    if (args.semanticQuery != null && isEmbeddingAvailable()) {
-      const semanticQuery = args.semanticQuery as string;
-      try {
-        const { embedding } = await generateEmbedding(semanticQuery);
-        const kgOps = await getKnowledgeOps();
-        // When `at` is set, fetch a wider candidate pool because the
-        // temporal filter will drop a portion of them. 4× is heuristic;
-        // gives recall headroom without blowing query time.
-        const fetchLimit = args.at != null ? limit * 4 : limit;
-        const vectorResults = await kgOps.searchEntitiesByVector(embedding, fetchLimit);
-
-        // Also do text search if textContains was provided
-        let textResults: typeof vectorResults = [];
-        if (args.textContains != null || args.type != null) {
-          const textQuery: { type?: string; textContains?: string; limit?: number } = { limit };
-          if (args.type != null) textQuery.type = args.type as string;
-          if (args.textContains != null) textQuery.textContains = args.textContains as string;
-          textResults = await knowledgeService.queryKnowledge(textQuery);
-        }
-
-        // Temporal filter (point-in-time): restrict to entities with at
-        // least one RELATES_TO edge active at the given moment. Implemented
-        // here rather than in searchEntitiesByVector because the vector
-        // index is global; layering the filter at the result level keeps
-        // the index hot and avoids per-query Cypher complexity.
-        let activeIdSet: Set<string> | null = null;
-        if (args.at != null) {
-          const at = new Date(args.at as string).getTime();
-          if (!Number.isNaN(at)) {
-            const candidateIds = [...new Set([
-              ...vectorResults.map(e => e.id),
-              ...textResults.map(e => e.id),
-            ])];
-            if (candidateIds.length > 0) {
-              const client = await getGraphClient();
-              const activeRows = await client.roQuery<{ id: string }>(
-                `UNWIND $ids AS entityId
-                 MATCH (e:Entity {id: entityId})-[r:RELATES_TO]-(:Entity)
-                 WHERE r.valid_at <= $at AND (r.invalid_at IS NULL OR r.invalid_at > $at)
-                 RETURN DISTINCT e.id AS id`,
-                { params: { ids: candidateIds, at } },
-              );
-              activeIdSet = new Set(activeRows.data.map(r => r.id));
-            } else {
-              activeIdSet = new Set<string>();
-            }
-          }
-        }
-
-        // Merge results (dedup by id). sampleIds preserves provenance — which
-        // document(s) each entity came from — so callers can map results back
-        // to source identifiers.
-        const seen = new Set<string>();
-        const merged = [];
-        for (const e of vectorResults) {
-          if (activeIdSet && !activeIdSet.has(e.id)) continue;
-          seen.add(e.id);
-          merged.push({
-            id: e.id,
-            text: e.text,
-            type: e.type,
-            confidence: e.confidence,
-            relevance: e.relevanceScore,
-            sampleIds: e.sampleIds,
-            createdAt: new Date(e.createdAt).toISOString(),
-            lastAccessed: new Date(e.lastAccessedAt).toISOString(),
-            source: 'semantic' as const,
-          });
-        }
-        for (const e of textResults) {
-          if (activeIdSet && !activeIdSet.has(e.id)) continue;
-          if (!seen.has(e.id)) {
-            merged.push({
-              id: e.id,
-              text: e.text,
-              type: e.type,
-              confidence: e.confidence,
-              relevance: e.relevanceScore,
-              sampleIds: e.sampleIds,
-              createdAt: new Date(e.createdAt).toISOString(),
-              lastAccessed: new Date(e.lastAccessedAt).toISOString(),
-              source: 'text' as const,
-            });
-          }
-        }
-
-        return {
-          count: merged.length,
-          entities: merged.slice(0, limit),
-          semantic: true,
-          ...(args.at != null ? { at: args.at, temporalFiltered: true } : {}),
-        };
-      } catch (err) {
-        logger.warn(`Semantic search failed, falling back to text: ${err}`);
-        // Fall through to text search below
-      }
+    const filter = {
+      type: optionalText(args.type), textContains: optionalText(args.textContains ?? args.text),
+      project: optionalText(args.project), source: optionalText(args.source),
+      ...(args.at != null ? { at: time(args.at) } : {}),
+    };
+    if (args.searchFacts != null && args.semanticQuery != null) throw new Error('Choose entity or fact semantic search');
+    const semantic = optionalText(args.semanticQuery ?? args.searchFacts);
+    if (semantic && !isEmbeddingAvailable()) throw new Error('Semantic search requires embeddings');
+    if (args.searchFacts != null && semantic) {
+      const { embedding } = await generateEmbedding(semantic);
+      const facts = await (await getKnowledgeOps()).searchFactsByVector(embedding, limit, {
+        ...relationshipFilters(args), entityType: filter.type, textContains: filter.textContains, at: filter.at,
+      });
+      return { count: facts.length, searchFacts: semantic, facts: facts.map(f => ({
+        ...f, head: `${f.headText} (${f.headType})`, tail: `${f.tailText} (${f.tailType})`, type: f.relationType,
+        validAt: f.validAt != null ? new Date(f.validAt).toISOString() : null,
+      })) };
     }
-
-    // Fact embedding search: search by relationship meaning
-    if (args.searchFacts != null && isEmbeddingAvailable()) {
-      const factQuery = args.searchFacts as string;
-      try {
-        const { embedding } = await generateEmbedding(factQuery);
-        const kgOps = await getKnowledgeOps();
-        const facts = await kgOps.searchFactsByVector(embedding, limit);
-        return {
-          count: facts.length,
-          searchFacts: factQuery,
-          facts: facts.map(f => ({
-            head: `${f.headText} (${f.headType})`,
-            tail: `${f.tailText} (${f.tailType})`,
-            type: f.relationType,
-            confidence: f.confidence,
-            fact: f.fact,
-            validAt: f.validAt ? new Date(f.validAt).toISOString() : null,
-            score: f.score,
-          })),
-        };
-      } catch (err) {
-        logger.warn(`Fact search failed: ${err}`);
-        // Fall through to standard search
-      }
-    }
-
-    // Source/provenance filter path: query entities by sampleId prefix
-    if (args.source != null) {
-      const sourcePrefix = args.source as string;
-      try {
-        const kgOps = await getKnowledgeOps();
-        const results = await kgOps.searchEntitiesBySource(sourcePrefix, limit);
-        return {
-          count: results.length,
-          source: sourcePrefix,
-          entities: results.map(e => ({
-            id: e.id,
-            text: e.text,
-            type: e.type,
-            confidence: e.confidence,
-            relevance: e.relevanceScore,
-            createdAt: new Date(e.createdAt).toISOString(),
-            lastAccessed: new Date(e.lastAccessedAt).toISOString(),
-          })),
-        };
-      } catch {
-        // Fall through to standard search
-      }
-    }
-
-    // Text search path (default)
-    const query: { type?: string; textContains?: string; limit?: number } = { limit };
-    if (args.type != null) query.type = args.type as string;
-    if (args.textContains != null) query.textContains = args.textContains as string;
-    const results = await knowledgeService.queryKnowledge(query);
-
+    const results = semantic
+      ? await (await getKnowledgeOps()).searchEntitiesByVector((await generateEmbedding(semantic)).embedding, limit, filter)
+      : filter.source
+        ? await (await getKnowledgeOps()).searchEntitiesBySource(filter.source, limit,
+          ...(filter.type || filter.textContains || filter.project || filter.at !== undefined ? [filter] : []))
+        : await knowledgeService.queryKnowledge({ ...filter, limit });
     return {
-      count: results.length,
+      count: results.length, ...(filter.source ? { source: filter.source } : {}),
+      ...(semantic ? { semantic: true } : {}), ...(filter.at !== undefined ? { at: args.at, temporalFiltered: true } : {}),
       entities: results.map(e => ({
-        id: e.id,
-        text: e.text,
-        type: e.type,
-        confidence: e.confidence,
-        relevance: e.relevanceScore,
-        createdAt: new Date(e.createdAt).toISOString(),
-        lastAccessed: new Date(e.lastAccessedAt).toISOString(),
+        id: e.id, project: e.project, text: e.text, type: e.type, sampleIds: e.sampleIds,
+        origin: e.origin, verification: e.verification, evidence: e.evidence,
+        confidence: e.confidence, relevance: e.relevanceScore, ...(semantic ? { source: 'semantic' } : {}),
+        createdAt: e.createdAt == null ? null : new Date(e.createdAt).toISOString(),
+        lastAccessed: e.lastAccessedAt == null ? null : new Date(e.lastAccessedAt).toISOString(),
       })),
     };
   } catch (error) {
@@ -585,44 +522,48 @@ export async function handleQueryKnowledge(args: Record<string, unknown>) {
 
 export async function handleRecall(args: Record<string, unknown>) {
   try {
+    const filters = relationshipFilters(args);
+    const temporal = { ...filters, entityText: optionalText(args.text), ...(args.type ? { entityType: optionalText(args.type) } : {}) };
     // --- Temporal query: point-in-time ---
-    if (args.at != null) {
-      const timestamp = new Date(args.at as string).getTime();
-      const results = await knowledgeService.queryAtPointInTime(timestamp);
+    if (args.at != null && !args.speaker) {
+      const timestamp = time(args.at);
+      const results = await knowledgeService.queryAtPointInTime(timestamp, temporal);
       return {
         mode: 'point_in_time',
         at: args.at,
         count: results.length,
         facts: results.map(r => ({
+          ...r,
           head: `${r.headText} (${r.headType})`,
           tail: `${r.tailText} (${r.tailType})`,
           type: r.relationType,
           confidence: r.confidence,
           fact: r.fact,
-          validAt: r.validAt ? new Date(r.validAt).toISOString() : null,
+          validAt: r.validAt != null ? new Date(r.validAt).toISOString() : null,
         })),
       };
     }
 
     // --- Temporal query: range ---
     if (args.from != null && args.to != null) {
-      const from = new Date(args.from as string).getTime();
-      const to = new Date(args.to as string).getTime();
-      const results = await knowledgeService.queryChangesInRange(from, to);
+      const from = time(args.from);
+      const to = time(args.to);
+      const results = await knowledgeService.queryChangesInRange(from, to, temporal);
       return {
         mode: 'range',
         from: args.from,
         to: args.to,
         count: results.length,
         changes: results.map(r => ({
+          ...r,
           change: r.change,
           head: `${r.headText} (${r.headType})`,
           tail: `${r.tailText} (${r.tailType})`,
           type: r.relationType,
           confidence: r.confidence,
           fact: r.fact,
-          validAt: r.validAt ? new Date(r.validAt).toISOString() : null,
-          invalidAt: r.invalidAt ? new Date(r.invalidAt).toISOString() : null,
+          validAt: r.validAt != null ? new Date(r.validAt).toISOString() : null,
+          invalidAt: r.invalidAt != null ? new Date(r.invalidAt).toISOString() : null,
         })),
       };
     }
@@ -631,20 +572,21 @@ export async function handleRecall(args: Record<string, unknown>) {
     if (args.timeline === true) {
       const results = await knowledgeService.getEntityTimeline(
         args.text as string,
-        args.type as string | undefined,
+        args.type as string | undefined, ...(Object.keys(filters).length ? [filters] : []),
       );
       return {
         mode: 'timeline',
         entity: args.text,
         count: results.length,
         timeline: results.map(r => ({
+          ...r,
           head: `${r.headText} (${r.headType})`,
           tail: `${r.tailText} (${r.tailType})`,
           type: r.relationType,
           confidence: r.confidence,
           fact: r.fact,
-          validAt: r.validAt ? new Date(r.validAt).toISOString() : null,
-          invalidAt: r.invalidAt ? new Date(r.invalidAt).toISOString() : null,
+          validAt: r.validAt != null ? new Date(r.validAt).toISOString() : null,
+          invalidAt: r.invalidAt != null ? new Date(r.invalidAt).toISOString() : null,
           isActive: r.isActive,
         })),
       };
@@ -652,12 +594,13 @@ export async function handleRecall(args: Record<string, unknown>) {
 
     // --- Speaker query: what did this person say? ---
     if (args.speaker != null) {
-      const results = await knowledgeService.queryBySpeaker(args.speaker as string, (args.limit as number | undefined) ?? 50);
+      const results = await knowledgeService.queryBySpeaker(args.speaker as string, filters.limit ?? 50, { ...filters, ...(args.at != null ? { at: time(args.at) } : {}) });
       return {
         mode: 'speaker',
         speaker: args.speaker,
         count: results.length,
         entities: results.map(e => ({
+          ...e,
           text: e.text,
           type: e.type,
           confidence: e.confidence,
@@ -670,6 +613,7 @@ export async function handleRecall(args: Record<string, unknown>) {
     // --- Relevance-weighted search ---
     if (args.minRelevance != null) {
       const results = await knowledgeService.searchByRelevance({
+        project: filters.project, source: filters.source, type: optionalText(args.type),
         minRelevance: args.minRelevance as number,
         limit: (args.limit as number | undefined) ?? 50,
       });
@@ -678,6 +622,7 @@ export async function handleRecall(args: Record<string, unknown>) {
         minRelevance: args.minRelevance,
         count: results.length,
         entities: results.map(e => ({
+          ...e,
           id: e.id,
           text: e.text,
           type: e.type,
@@ -690,7 +635,7 @@ export async function handleRecall(args: Record<string, unknown>) {
     }
 
     // --- Default: standard recall with ABOUT edge enrichment ---
-    const opts: { type?: string; relationType?: string; limit?: number; includeHistory?: boolean; includeExpired?: boolean } = {};
+    const opts: { type?: string; includeHistory?: boolean } & typeof filters = { ...filters };
     if (args.type != null) opts.type = args.type as string;
     if (args.relationType != null) opts.relationType = args.relationType as string;
     if (args.limit != null) opts.limit = args.limit as number;
@@ -702,11 +647,14 @@ export async function handleRecall(args: Record<string, unknown>) {
     if (args.type != null) {
       try {
         const kgOps = await getKnowledgeOps();
-        const aboutEdges = await kgOps.getAboutEdgesForEntity(args.text as string, args.type as string);
+        const aboutEdges = filters.project || filters.limit
+          ? await kgOps.getAboutEdgesForEntity(args.text as string, args.type as string, filters.limit, filters.project)
+          : await kgOps.getAboutEdgesForEntity(args.text as string, args.type as string);
         if (aboutEdges.length > 0) {
           return {
             ...result,
             bridges: aboutEdges.map(a => ({
+              ...a,
               targetLabel: a.targetLabel,
               targetValue: a.targetValue,
               confidence: a.confidence,
@@ -715,8 +663,8 @@ export async function handleRecall(args: Record<string, unknown>) {
             })),
           };
         }
-      } catch {
-        // ABOUT edge query failed — return standard result
+      } catch (error) {
+        logger.warn(`ABOUT enrichment failed: ${toErrorMessage(error)}`);
       }
     }
 
@@ -747,14 +695,25 @@ export async function handleDecayAndPrune(args: Record<string, unknown>) {
 
 export async function handleIngestConversation(args: Record<string, unknown>): Promise<unknown> {
   try {
-    const text = args.text as string;
-    if (!text || text.trim().length === 0) {
+    const text = optionalText(args.text) ?? '';
+    if (!text && (!Array.isArray(args.turns) || !args.turns.length)) {
       return { error: 'Conversation text is required' };
     }
 
     // Dynamic import to avoid requiring @codegraph/plugin-nlp when not using this tool
     const nlp = await import('@codegraph/plugin-nlp');
-    const opts: { format?: string; source?: string; model?: string } = {};
+    const opts: NonNullable<Parameters<typeof knowledgeService.ingestConversation>[2]> = {};
+    if (args.project != null) opts.project = optionalText(args.project)!;
+    if (args.turns != null) {
+      if (!Array.isArray(args.turns)) throw new Error('Expected structured turns');
+      opts.turns = args.turns.map((item: unknown) => {
+        if (!item || typeof item !== 'object' || !('id' in item) || !('text' in item)) throw new Error('Expected turn id and text');
+        const turn = item as Record<string,unknown>;
+        const speaker = optionalText(turn.speaker);
+        const timestamp = optionalText(turn.time ?? turn.timestamp);
+        return { id: optionalText(turn.id)!, text: optionalText(turn.text)!, ...(speaker ? { speaker } : {}), ...(timestamp ? { time: timestamp } : {}) };
+      });
+    }
     if (args.format != null) opts.format = args.format as string;
     if (args.source != null) opts.source = args.source as string;
     if (args.model != null) opts.model = args.model as string;
@@ -787,7 +746,8 @@ export async function handleAdd(args: Record<string, unknown>) {
       return { error: 'Input is required (file path, URL, or text)' };
     }
 
-    const opts: { inputType?: 'file' | 'url' | 'text'; source?: string; maxTokens?: number; model?: string } = {};
+    const opts: { project?: string; inputType?: 'file' | 'url' | 'text'; source?: string; maxTokens?: number; model?: string } = {};
+    if (args.project != null) opts.project = optionalText(args.project)!;
     if (args.inputType != null) opts.inputType = args.inputType as 'file' | 'url' | 'text';
     if (args.source != null) opts.source = args.source as string;
     if (args.maxTokens != null) opts.maxTokens = args.maxTokens as number;
@@ -813,7 +773,7 @@ export async function handleResolveEntities(args: Record<string, unknown>) {
     // Dynamic import to avoid requiring @codegraph/plugin-nlp when not using this tool
     const { resolveEntities } = await import('@codegraph/plugin-nlp');
     const kgOps = await getKnowledgeOps();
-    const config: Record<string, unknown> = {};
+    const config: Record<string, unknown> = { project: optionalText(args.project), sampleIdFilter: optionalText(args.source) };
     if (args.autoMergeThreshold != null) config.autoMergeThreshold = args.autoMergeThreshold as number;
     if (args.candidateThreshold != null) config.candidateThreshold = args.candidateThreshold as number;
     const result = await resolveEntities(kgOps, config);
@@ -826,7 +786,7 @@ export async function handleResolveEntities(args: Record<string, unknown>) {
       tier3Merges: result.tier3Merges,
       llmCalls: result.llmCalls,
       merges: result.merges.map((m: { canonical: string; duplicate: string; tier: number; similarity?: number | undefined }) => ({
-        canonical: m.canonical,
+        ...m, canonical: m.canonical,
         duplicate: m.duplicate,
         tier: m.tier,
         similarity: m.similarity ?? null,

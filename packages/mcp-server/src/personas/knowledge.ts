@@ -6,7 +6,7 @@
  */
 
 import type { ToolDefinition } from '../tools/router';
-import { knowledgeHandlers } from '../tools/knowledge';
+import { knowledgeHandlers, scopeFields, writeFields, directionField, turnsField } from '../tools/knowledge';
 import { clampLimit } from './validation';
 import { createLogger } from '@codegraph/logger';
 
@@ -15,6 +15,9 @@ const logger = createLogger({ namespace: 'MCP:Persona:Knowledge' });
 export const knowledgePersonaDefinition: ToolDefinition = {
   name: 'knowledge',
   description: `Store and recall knowledge - decisions, entities, relationships, and conversations.
+
+Typed recall refreshes relevance. Use query for read-only Cypher. Project filters include shared knowledge and do not control access.
+Use headProject and tailProject for scoped endpoints. Changes create history, correction preserves dates. Speaker results are mentions, not agreement or ownership. Extracted and stated facts start unverified.
 
 **Actions:**
 - **store**: Store knowledge in the graph. Auto-detects what to store based on params:
@@ -66,6 +69,7 @@ export const knowledgePersonaDefinition: ToolDefinition = {
         ],
         description: 'store = put knowledge in, recall = get knowledge out, add = ingest a document/URL/text, query_knowledge = search entities directly, ingest_conversation = ingest a transcript directly, resolve_entities = dedupe entities, decay_and_prune = temporal memory maintenance, get_knowledge_stats = memory statistics',
       },
+      ...scopeFields, ...writeFields, direction: directionField, turns: turnsField,
       // Common
       text: { type: 'string', description: 'Entity text, fact text, conversation, or recall query' },
       type: { type: 'string', description: 'Entity type (Person, Project, Decision, Concept, etc.) or relationship type' },
@@ -126,7 +130,7 @@ export const knowledgePersonaDefinition: ToolDefinition = {
  * Auto-detect which store handler to use based on params.
  */
 function detectStoreHandler(args: Record<string, unknown>): string {
-  if (args.format) return 'ingest_conversation';
+  if (args.format || args.turns) return 'ingest_conversation';
   if (args.extract) return 'store_fact';
   if (args.headText && args.tailText) return 'store_relationship';
   return 'store_entity';
@@ -136,7 +140,7 @@ function detectStoreHandler(args: Record<string, unknown>): string {
  * Auto-detect which recall handler to use based on params.
  */
 function detectRecallHandler(args: Record<string, unknown>): string {
-  if (args.semanticQuery || args.textContains || (args.type && !args.text)) return 'query_knowledge';
+  if (args.searchFacts || args.semanticQuery || args.textContains || (args.type && !args.text)) return 'query_knowledge';
   return 'recall';
 }
 

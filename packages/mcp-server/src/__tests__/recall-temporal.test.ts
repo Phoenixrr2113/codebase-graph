@@ -69,7 +69,7 @@ describe('recall — at (point-in-time)', () => {
 
     expect(mockService.queryAtPointInTime).toHaveBeenCalledOnce();
     expect(mockService.queryAtPointInTime).toHaveBeenCalledWith(
-      new Date('2026-01-01T00:00:00Z').getTime(),
+      new Date('2026-01-01T00:00:00Z').getTime(), { entityText: 'TemporalEntity' },
     );
     expect(result.mode).toBe('point_in_time');
   });
@@ -141,7 +141,7 @@ describe('recall — from/to (range query)', () => {
     expect(mockService.queryChangesInRange).toHaveBeenCalledOnce();
     expect(mockService.queryChangesInRange).toHaveBeenCalledWith(
       new Date('2026-01-01T00:00:00Z').getTime(),
-      new Date('2026-12-31T23:59:59Z').getTime(),
+      new Date('2026-12-31T23:59:59Z').getTime(), { entityText: 'Entity' },
     );
   });
 

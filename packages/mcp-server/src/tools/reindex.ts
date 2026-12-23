@@ -88,7 +88,7 @@ export interface ReindexOutput {
 // Tool definition for MCP
 export const reindexToolDefinition: ToolDefinition = {
   name: 'trigger_reindex',
-  description: 'Trigger a reindex of the codebase. Supports incremental (changed files only) or full mode. If no scope is specified, re-indexes all active projects.',
+  description: 'Trigger a reindex of the codebase. The watcher follows known files. Run incremental reindex for new files or commits. Full reindex restores ABOUT links by symbol ID or file path and reports unresolved links. If no scope is specified, re-indexes all active projects.',
   inputSchema: {
     type: 'object',
     properties: {
