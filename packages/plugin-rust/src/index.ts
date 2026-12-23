@@ -1036,6 +1036,15 @@ export function extractCalls(
     const callerNameNode = funcNode.childForFieldName('name');
     if (!callerNameNode) continue;
     const callerName = callerNameNode.text;
+    const fromId = functions.find(f => f.name === callerName && f.startLine === funcNode.startPosition.row + 1)?.id;
+    const receiverTypes = new Map<string,string>();
+    for (const param of funcNode.childForFieldName('parameters')?.namedChildren ?? []) {
+      const name = param.childForFieldName('pattern')?.text;
+      const type = param.childForFieldName('type')?.text.match(/(\w+)(?:<.*>)?$/)?.[1];
+      if (name && type) receiverTypes.set(name, type);
+    }
+    const impl = funcNode.parent?.parent;
+    if (impl?.type === 'impl_item') receiverTypes.set('self', resolveImplTargetName(impl) ?? '');
 
     const bodyNode = funcNode.childForFieldName('body');
     if (!bodyNode) continue;
@@ -1072,6 +1081,13 @@ export function extractCalls(
       if (RUST_BUILTINS.has(calleeName)) continue;
 
       const line = callNode.startPosition.row + 1;
+
+      if (fnNode.type === 'field_expression' || (qualifier && /^[A-Z]/.test(qualifier))) {
+        const receiver = fnNode.childForFieldName('value')?.text ?? '';
+        const rustReceiver = qualifier === 'Self' ? receiverTypes.get('self') : qualifier ?? receiverTypes.get(receiver);
+        calls.push({ callerName, calleeName, line, filePath, ...(fromId && {fromId}), rustReceiver: rustReceiver ?? '' });
+        continue;
+      }
 
       // Same-file calls always win, and never carry calleeFilePath (absent
       // means same-file per the CallReference contract).

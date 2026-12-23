@@ -283,11 +283,13 @@ export interface PersistedCatalogSymbol extends CatalogSymbol {}
 
 export interface ProjectSymbolCatalog {
   readonly byId: ReadonlyMap<string, CatalogSymbol>;
+  readonly rustMethods: ReadonlyMap<string, readonly CatalogSymbol[]>;
   readonly byDeclaration: ReadonlyMap<string, readonly CatalogSymbol[]>;
   readonly byExport: ReadonlyMap<string, readonly CatalogSymbol[]>;
 }
 
 interface SymbolLookup {
+  rustReceiver?: string;
   labels: readonly SourceSymbolLabel[];
   filePath: string;
   name: string;
@@ -360,12 +362,18 @@ export function buildProjectSymbolCatalog(
     ...parsedList.flatMap(symbolsFromParsed),
   ];
   const byId = new Map<string, CatalogSymbol>();
+  const rustMethods = new Map<string, CatalogSymbol[]>();
   const byDeclaration = new Map<string, CatalogSymbol[]>();
   const byExport = new Map<string, CatalogSymbol[]>();
 
   for (const symbol of symbols) {
     byId.set(symbol.id, symbol);
     if (symbol.isOverloadSignature === true) continue;
+    if (symbol.label === 'Function' && symbol.filePath.endsWith('.rs') && symbol.scopeKey.startsWith('Impl:')) {
+      const methods = rustMethods.get(symbol.name) ?? [];
+      methods.push(symbol);
+      rustMethods.set(symbol.name,methods);
+    }
     const declared = declarationKey(symbol.label, symbol.filePath, symbol.name);
     const declarationMatches = byDeclaration.get(declared) ?? [];
     declarationMatches.push(symbol);
@@ -378,10 +386,15 @@ export function buildProjectSymbolCatalog(
     }
   }
 
-  return { byId, byDeclaration, byExport };
+  return { byId, byDeclaration, byExport, rustMethods };
 }
 
 function resolveLookup(catalog: ProjectSymbolCatalog, lookup: SymbolLookup): CatalogSymbol[] {
+  if (lookup.rustReceiver !== undefined) {
+    const candidates = (catalog.rustMethods.get(lookup.name) ?? []).filter(s =>
+      !lookup.rustReceiver || s.scopeKey === 'Impl:' + lookup.rustReceiver);
+    return candidates.length === 1 ? candidates : [];
+  }
   let matches = lookup.exportedOnly
     ? [...(catalog.byExport.get(exportKey(lookup.filePath, lookup.name)) ?? [])]
     : lookup.labels.flatMap(label => catalog.byDeclaration.get(
@@ -877,6 +890,7 @@ function buildCallEdgesFromRefs(
         labels: ['Function'],
         filePath: call.calleeFilePath ?? call.filePath,
         name: call.calleeName,
+        ...(call.rustReceiver !== undefined && { rustReceiver: call.rustReceiver }),
         exportedOnly: call.calleeFilePath !== undefined && call.calleeFilePath !== call.filePath,
       },
     });

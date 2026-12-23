@@ -272,3 +272,28 @@ it('resumes an interrupted restore even after the last file hash has been writte
   await refresh(root);
   expect((await db.roQuery('MATCH (:Entity)-[:ABOUT]->(f:Function) RETURN f.name AS name')).data).toEqual([{ name:'prepare' }]);
 });
+
+it('aborts a full rebuild before clearing unreadable files',async()=>{
+  const root=await project('read-error');
+  await refresh(root);
+  const before=await functions();
+  const {chmod}=await import('node:fs/promises');
+  await chmod(root+'/item.ts',0);
+  try {
+    const result=await indexProject(root,{client:db,force:true,embeddings:false,gitSync:false});
+    expect(result.success).toBe(false);
+    expect(result.errorMessages.join()).toContain('item.ts');
+    expect(await functions()).toEqual(before);
+  } finally { await chmod(root+'/item.ts',0o600); }
+});
+
+it('finds seven cross-file Rust method callers and excludes unrelated free functions',async()=>{
+  const root=await project('rust-calls');
+  await writeFile(root+'/arg.rs','pub struct Arg; impl Arg { pub fn get_possible_values(&self) {} }');
+  await writeFile(root+'/other.rs','pub fn get_possible_values() {}');
+  await writeFile(root+'/main.rs','mod arg; use arg::Arg;\n'+Array.from({length:7},(_,i)=>
+    'fn caller'+i+'(a:&Arg){ a.get_possible_values(); }').join('\n'));
+  await refresh(root,true);
+  const calls=await db.roQuery<{name:string; path:string}>("MATCH (f:Function)-[:CALLS]->(g:Function {name:'get_possible_values'}) RETURN f.name AS name,g.filePath AS path ORDER BY name");
+  expect(calls.data).toEqual(Array.from({length:7},(_,i)=>({name:'caller'+i,path:root+'/arg.rs'})));
+});

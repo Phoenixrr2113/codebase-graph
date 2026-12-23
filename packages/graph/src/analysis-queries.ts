@@ -572,7 +572,7 @@ class AnalysisQueriesImpl implements AnalysisQueries {
       callees: toItems(calleeRows),
       callersTruncated: callerCandidates.length > limit,
       calleesTruncated: calleeCandidates.length > limit,
-      caveats: [...STATIC_ANALYSIS_CAVEATS],
+      caveats: [...STATIC_ANALYSIS_CAVEATS, 'Caller lists may be incomplete. Static analysis can miss method dispatch, macro expansions and unsupported language constructs.'],
     };
   }
 

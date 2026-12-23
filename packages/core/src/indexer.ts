@@ -732,7 +732,9 @@ async function runProjectIndex(rootPath: string, options: IndexProjectOptions): 
         if (result.status === 'rejected') {
           // A tracked file removed locally can still be listed by git ls-files.
           const path = batch[index]!;
-          if (result.reason?.code === 'ENOENT' && storedHashes.has(path)) vanishedPaths.push(path);
+          if (result.reason?.code === 'ENOENT') {
+            if (storedHashes.has(path)) vanishedPaths.push(path);
+          } else errorMessages.push(`Cannot read ${path}: ${result.reason?.code ?? result.reason}`);
           continue;
         }
         const file = result.value;
@@ -748,6 +750,7 @@ async function runProjectIndex(rootPath: string, options: IndexProjectOptions): 
       }
     }
 
+    if (errorMessages.length) throw new Error('Index stopped before replacing files');
     const refreshLinks = existingProject && (force || filesToProcess.length || vanishedPaths.length);
     if (refreshLinks) await stageLinks(graphClient, project.id);
     await Promise.all(vanishedPaths.map(path => ops.removeFileAndCleanup(path)));
