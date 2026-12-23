@@ -2775,18 +2775,13 @@ class GraphOperationsImpl implements GraphOperations {
   @trace()
   async createDeletedInEdgesForFile(filePath: string, commitHash: string): Promise<number> {
     const params = { filePath, commitHash };
-    try {
-      await this.client.query(
-        `MATCH (f:File {filePath: $filePath})-[:CONTAINS]->(e)
-         MATCH (c:Commit {hash: $commitHash})
-         MERGE (e)-[:DELETED_IN]->(c)`,
-        { params }
-      );
-      return 1;
-    } catch {
-      // No entities in this file — expected
-      return 0;
-    }
+    const result = await this.client.query<{ count: number }>(
+      `MATCH (f:File {filePath: $filePath})-[:CONTAINS]->(e)
+       MATCH (c:Commit {hash: $commitHash})
+       MERGE (e)-[:DELETED_IN]->(c) RETURN count(e) AS count`,
+      { params },
+    );
+    return result.data[0]?.count ?? 0;
   }
 
   @trace()

@@ -338,7 +338,11 @@ describe('Git History Operations (FalkorDB)', () => {
       const introCommitHash = 'intro-commit-1';
       await ops.upsertCommit(makeCommit({ hash: introCommitHash }));
 
-      await ops.createIntroducedInEdgesForFile(filePath, introCommitHash);
+      expect(await ops.createIntroducedInEdgesForFile(filePath, introCommitHash)).toBe(0);
+      const symbols = await client.roQuery<{ id: string }>(
+        'MATCH (:File {filePath:$filePath})-[:CONTAINS]->(e) RETURN e.id AS id', { params: { filePath } },
+      );
+      expect(await ops.createIntroducedInEdgesForFile(filePath, introCommitHash, symbols.data.map(e => e.id))).toBe(2);
 
       // Both the Function and Class should have INTRODUCED_IN edges
       const result = await client.roQuery<{ entityName: string }>(

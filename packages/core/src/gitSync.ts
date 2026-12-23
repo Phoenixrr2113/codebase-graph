@@ -415,12 +415,6 @@ export async function syncGitHistory(
         };
 
         await ops.upsertCommit(commitEntity);
-        commitsProcessed++;
-        newestProcessedHash = commit.hash;
-        earliestProcessedDate = earliestProcessedDate === null
-          ? commit.date
-          : earlierIso(earliestProcessedDate, commit.date);
-
         const bases = parents.get(commit.hash);
         if (!bases) throw new Error('Missing Git parent metadata');
         const diffBase = bases[0] ?? EMPTY_TREE_HASH;
@@ -485,16 +479,13 @@ export async function syncGitHistory(
             const linesAdded = includeStats && stat[1] !== '-' ? Number(stat[1]) : undefined;
             const linesRemoved = includeStats && stat[2] !== '-' ? Number(stat[2]) : undefined;
 
-            try {
-              await ops.createModifiedInEdge(filePath, commit.hash, linesAdded, linesRemoved);
-              edgesCreated++;
-            } catch {
-              // File may not be in the graph (not indexed) — expected
-            }
+            await ops.createModifiedInEdge(filePath, commit.hash, linesAdded, linesRemoved);
+            edgesCreated++;
 
             const status = statusMap.get(file.file);
             const change = changes.get(file.file);
             if (change) {
+              let added: string[] = [];
               try {
                 const saved = last.get(file.file);
                 const before = status === 'A' ? new Set<string>()
@@ -502,23 +493,22 @@ export async function syncGitHistory(
                 const after = symbolIds(filePath, contents.get(change.after));
                 if (after) last.set(file.file, { hash: change.after, ids: after });
                 if (before && after) {
-                  const added = [...after].filter(id => !before.has(id));
-                  if (added.length) await ops.createIntroducedInEdgesForFile(filePath, commit.hash, added);
+                  added = [...after].filter(id => !before.has(id));
+
                 }
               } catch (error) {
                 logger.warn(`Cannot attribute declarations in ${file.file}: ${String(error)}`);
               }
+              if (added.length) await ops.createIntroducedInEdgesForFile(filePath, commit.hash, added);
             }
-
-            // DELETED_IN: file was deleted in this commit
-            if (status === 'D') {
-              try {
-                await ops.createDeletedInEdgesForFile(filePath, commit.hash);
-              } catch {
-                // Entities may already be gone
-              }
-            }
+            if (status === 'D') await ops.createDeletedInEdgesForFile(filePath, commit.hash);
         }
+        commitsProcessed++;
+        newestProcessedHash = commit.hash;
+        earliestProcessedDate = earliestProcessedDate === null
+          ? commit.date
+          : earlierIso(earliestProcessedDate, commit.date);
+
       } catch (commitError) {
         const errorMsg = `Error processing commit ${commit.hash}: ${commitError}`;
         logger.warn(errorMsg);

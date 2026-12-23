@@ -652,6 +652,16 @@ async function runProjectIndex(rootPath: string, options: IndexProjectOptions): 
       }
     }
 
+    // Detach bridges before either incremental cleanup or a full clear.
+    if (existingProject) {
+      await graphClient.query(`
+        MATCH (e:Entity)-[a:ABOUT]-(target)
+        WHERE target.projectId=$id AND NOT target:PendingAbout
+        CREATE (e)-[saved:ABOUT]->(:PendingAbout {projectId:$id, targetLabel:labels(target)[0],
+          symbolId:target.id, path:target.filePath, reverse:startNode(a)=target})
+        SET saved=properties(a) DELETE a`, { params: { id: project.id } });
+    }
+
     const discoveredPaths = new Set(files);
     const vanishedPaths = [...storedHashes.keys()].filter(path => !discoveredPaths.has(path));
     if (vanishedPaths.length > 0) {
@@ -776,12 +786,6 @@ async function runProjectIndex(rootPath: string, options: IndexProjectOptions): 
       // Move each link in one graph write. Keep its owning project through
       // interrupted rebuilds, including a second force run before recovery.
       const params = { id: existingProject.id };
-      await graphClient.query(`
-        MATCH (e:Entity)-[a:ABOUT]->(target)
-        WHERE target.projectId=$id AND NOT target:PendingAbout
-        CREATE (e)-[saved:ABOUT]->(:PendingAbout {projectId:$id, targetLabel:labels(target)[0],
-          symbolId:target.id, path:target.filePath})
-        SET saved=properties(a) DELETE a`, { params });
       const pending = await graphClient.roQuery('MATCH (p:PendingAbout {projectId:$id}) RETURN p.path LIMIT 1', { params });
       if (pending.data.length) await ops.deleteProject(existingProject.id, true);
       else await ops.deleteProject(existingProject.id);
@@ -974,7 +978,10 @@ async function runProjectIndex(rootPath: string, options: IndexProjectOptions): 
         AND ((target:File AND target.filePath=p.path) OR (NOT target:File AND target.id=p.symbolId))
       WITH e,saved,p,collect(target) AS targets WHERE size(targets)=1
       WITH e,saved,p,targets[0] AS target
-      CREATE (e)-[link:ABOUT]->(target) SET link=properties(saved)
+      FOREACH (i IN CASE WHEN p.reverse THEN [] ELSE [1] END |
+        CREATE (e)-[link:ABOUT]->(target) SET link=properties(saved))
+      FOREACH (i IN CASE WHEN p.reverse THEN [1] ELSE [] END |
+        CREATE (target)-[back:ABOUT]->(e) SET back=properties(saved))
       DETACH DELETE p`, { params });
     const unresolved = await graphClient.roQuery<{ target: string; path: string }>(
       'MATCH (p:PendingAbout {projectId:$id}) RETURN coalesce(p.symbolId,p.targetLabel) AS target,p.path AS path', { params });
