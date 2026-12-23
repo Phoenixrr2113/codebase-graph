@@ -18,7 +18,7 @@ const packageManifest = {
   },
   bugs: { url: 'https://github.com/Phoenixrr2113/codebase-graph/issues' },
   publishConfig: { access: 'public', provenance: true },
-  engines: { node: '>=20.0.0' },
+  engines: { node: '>=22.0.0' },
   scripts: { build: 'node build.mjs', postinstall: 'node postinstall.mjs' },
 };
 
@@ -58,11 +58,8 @@ const dependencyManifests = {
   },
   '@codegraph/graph': {
     name: '@codegraph/graph',
-    devDependencies: { falkordblite: '^0.2.0' },
-    optionalDependencies: {
-      '@falkordblite/darwin-arm64': '8.2.3-falkordb.4.16.3',
-      '@falkordblite/linux-x64': '8.2.3-falkordb.4.16.3',
-    },
+    dependencies: { falkordb: '6.9.2' },
+    devDependencies: { falkordblite: '^1.0.0' },
   },
 };
 
@@ -102,13 +99,23 @@ describe('createPublishedManifest', () => {
       'tree-sitter-java': '^0.23.5',
       'tree-sitter-php': '^0.23.12',
     });
-    expect(manifest.optionalDependencies).toMatchObject({
-      '@falkordblite/darwin-arm64': '8.2.3-falkordb.4.16.3',
-      '@falkordblite/linux-x64': '8.2.3-falkordb.4.16.3',
-      falkordblite: '^0.2.0',
+    expect(manifest.optionalDependencies).toEqual({
+      falkordb: '6.9.2',
+      falkordblite: '^1.0.0',
       'tree-sitter-bash': '^0.23.3',
     });
     expect(JSON.stringify(manifest)).not.toContain('workspace:');
+  });
+
+  it('rejects a floating client version for embedded storage', () => {
+    const graph = dependencyManifests['@codegraph/graph'];
+    expect(() => createPublishedManifest({
+      packageManifest,
+      dependencyManifests: {
+        ...dependencyManifests,
+        '@codegraph/graph': { ...graph, dependencies: { falkordb: '^6.9.2' } },
+      },
+    })).toThrow('exact falkordb');
   });
 
   it('names a missing dependency in validation errors', () => {

@@ -69,9 +69,7 @@ export function formatServerStartError(error: Error, port: number): string {
  * Load the nearest `.env` into `process.env` without overwriting values that
  * are already set, so explicit exports and container environments still win.
  *
- * Uses the built-in loader, which requires Node 20.12 or newer. The package
- * declares Node 20 as its floor, so this degrades to a no-op rather than
- * throwing on an older runtime.
+ * Use the built-in loader when available.
  */
 export function loadEnvironment(startDirectory?: string): string | undefined {
   // Search upward from the invoking project, not from this module. Under npx or
@@ -86,7 +84,7 @@ export function loadEnvironment(startDirectory?: string): string | undefined {
     .loadEnvFile;
   if (typeof loadEnvFile !== 'function') {
     console.warn(
-      `[codegraph] Found ${envFile} but this Node build cannot read it. Upgrade to Node 20.12 or newer, or export the variables yourself.`,
+      `[codegraph] Found ${envFile} but this Node build cannot read it. Upgrade to Node 22 or newer, or export the variables yourself.`,
     );
     return undefined;
   }

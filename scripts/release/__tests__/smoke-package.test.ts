@@ -14,7 +14,7 @@ import {
   resolveValidatedPackageInput,
   smokePackage,
 } from '../smoke-package.mjs';
-import { createInstalledEnvironment } from '../installed-package-smoke.mjs';
+import { createInstalledEnvironment, formatSmokeFailure } from '../installed-package-smoke.mjs';
 import { assertUnsupportedMcpStatus } from '../unsupported-storage-contract.mjs';
 
 const temporaryDirectories: string[] = [];
@@ -210,6 +210,20 @@ describe('smokePackage', () => {
 });
 
 describe('smoke helpers', () => {
+  it('prints the failed reply with counts and reasons but no credentials', () => {
+    const failure = formatSmokeFailure(new Error('MCP reindex failed'), {
+      success: false,
+      filesProcessed: 0,
+      symbolsUpdated: 0,
+      errors: ['ECONNREFUSED redis://user:example@localhost', 'Bearer example', 'api_key=example'],
+      nested: { password: 'example', accessToken: 'example' },
+    });
+    expect(failure).toContain('"filesProcessed":0');
+    expect(failure).toContain('"symbolsUpdated":0');
+    expect(failure).toContain('ECONNREFUSED');
+    expect(failure).not.toContain('example');
+  });
+
   it('executes the installed-package smoke main path when launched as a script', () => {
     const directory = mkdtempSync(join(tmpdir(), 'codegraph-installed-smoke-link-'));
     temporaryDirectories.push(directory);
@@ -297,15 +311,7 @@ describe('smoke helpers', () => {
       platform: 'darwin',
       architecture: 'arm64',
       environment: {},
-      fileExists: () => true,
     })).toBe('basic');
-    expect(resolveInstalledSmokeMode({
-      requestedMode: 'basic',
-      platform: 'darwin',
-      architecture: 'arm64',
-      environment: {},
-      fileExists: () => false,
-    })).toBe('unsupported');
   });
 
   it('requires the complete five-tool public surface', () => {

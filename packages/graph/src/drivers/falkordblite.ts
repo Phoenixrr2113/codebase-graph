@@ -2,7 +2,7 @@
  * FalkorDBLite Driver — embedded graph database (no Docker needed)
  *
  * Thin wrapper that manages a local FalkorDB instance via the `falkordblite`
- * npm package. On connect it spawns an embedded Redis+FalkorDB subprocess;
+ * npm package. On connect it spawns an embedded Valkey+FalkorDB subprocess;
  * on close it shuts it down cleanly.
  *
  * The Graph object returned by selectGraph() is the real `falkordb` Graph,
@@ -11,7 +11,9 @@
  */
 
 import { createHash } from 'node:crypto';
-import { statSync } from 'node:fs';
+import {
+  chmodSync, copyFileSync, mkdtempSync, rmSync, statSync, symlinkSync,
+} from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -22,7 +24,7 @@ import { falkorDialect } from './falkordb';
 import { executeQuery, executeRoQuery, ensureSchemaImpl } from './falkordb-shared';
 import {
   acquireEmbeddedOwnership,
-  EMBEDDED_REDIS_PID_FILENAME,
+  EMBEDDED_VALKEY_PID_FILENAME,
   type EmbeddedOwnership,
 } from './embedded-owner-lease';
 
@@ -38,19 +40,59 @@ const embeddedPlatformPackages: Readonly<Record<string, string>> = {
 };
 const runtimeRequire = createRequire(import.meta.url);
 
+interface BinaryPaths {
+  valkeyServerPath: string;
+  modulePath: string;
+}
+
 export function resolveEmbeddedBinaryPaths(
   platform: NodeJS.Platform = process.platform,
   architecture: string = process.arch,
-  resolvePackage: (specifier: string) => string = (specifier) => runtimeRequire.resolve(specifier),
-): { redisServerPath: string; modulePath: string } | undefined {
+  resolvePackage: (specifier: string) => string = (specifier) =>
+    createRequire(runtimeRequire.resolve('falkordblite')).resolve(specifier),
+): BinaryPaths | undefined {
   const packageName = embeddedPlatformPackages[`${platform}-${architecture}`];
   if (!packageName) return undefined;
 
   const packageDirectory = dirname(resolvePackage(`${packageName}/package.json`));
   return {
-    redisServerPath: resolve(packageDirectory, 'bin', 'redis-server'),
+    valkeyServerPath: resolve(packageDirectory, 'bin', 'valkey-server'),
     modulePath: resolve(packageDirectory, 'bin', 'falkordb.so'),
   };
+}
+
+function stageBinary(source: string, target: string): void {
+  if (statSync(source).mode & 0o100) {
+    symlinkSync(source, target);
+  } else {
+    // Some installers drop execute bits. Never chmod the shared installation.
+    copyFileSync(source, target);
+    chmodSync(target, 0o700);
+  }
+}
+
+// Valkey reads loadmodule unquoted and checks execute permissions. Stage
+// only when needed, inside the already validated, writable database path.
+export function prepareEmbeddedBinaries(
+  binaries: BinaryPaths | undefined,
+  dataPath: string,
+): { paths: BinaryPaths; cleanup: () => void } | undefined {
+  if (!binaries || (!unquotedPathSpecialChars.test(binaries.modulePath)
+    && (statSync(binaries.modulePath).mode & 0o100)
+    && (statSync(binaries.valkeyServerPath).mode & 0o100))) return undefined;
+
+  const dir = mkdtempSync(join(dataPath, '.binaries-'));
+  const cleanup = (): void => rmSync(dir, { recursive: true, force: true });
+  try {
+    const modulePath = join(dir, 'falkordb.so');
+    const valkeyServerPath = join(dir, 'valkey-server');
+    stageBinary(binaries.modulePath, modulePath);
+    stageBinary(binaries.valkeyServerPath, valkeyServerPath);
+    return { paths: { valkeyServerPath, modulePath }, cleanup };
+  } catch (error) {
+    cleanup();
+    throw error;
+  }
 }
 
 /**
@@ -70,16 +112,10 @@ export function unixSocketPathLimit(platform: NodeJS.Platform = process.platform
   return platform === 'darwin' ? 104 : 108;
 }
 
-/**
- * Pick the embedded database directory.
- *
- * falkordblite always derives its Unix socket from the data directory and does
- * not let a caller override the socket path, so a deep checkout produces a
- * socket path over the platform limit and every connection fails. When the
- * configured directory cannot fit a socket name, fall back to a short,
- * deterministic directory under the user's home so the same project always maps
- * to the same database.
- */
+// falkordblite writes unixsocket, dir and pidfile unquoted in valkey.conf.
+const unquotedPathSpecialChars = /[\s'"]/;
+
+/** Use a stable directory under home if Valkey cannot parse or bind the socket path. */
 export function resolveEmbeddedDataPath(
   rawPath: string,
   options: {
@@ -88,14 +124,23 @@ export function resolveEmbeddedDataPath(
   } = {},
 ): { dataPath: string; relocatedFrom?: string } {
   const platform = options.platform ?? process.platform;
-  const home = options.home ?? homedir();
   const configured = resolve(rawPath);
 
   // Windows uses named pipes, so the Unix path limit does not apply.
   if (platform === 'win32') return { dataPath: configured };
 
   const budget = unixSocketPathLimit(platform) - socketFilenameBytes - socketTerminatorBytes;
-  if (Buffer.byteLength(configured) <= budget) return { dataPath: configured };
+  if (Buffer.byteLength(configured) <= budget && !unquotedPathSpecialChars.test(configured)) {
+    return { dataPath: configured };
+  }
+
+  const home = options.home ?? homedir();
+  if (unquotedPathSpecialChars.test(home)) {
+    throw new Error(
+      'Embedded database path cannot be relocated because the home folder contains whitespace or quotes. ' +
+      'Set CODEGRAPH_DB_PATH to a short folder without spaces or quotes.',
+    );
+  }
 
   const digest = createHash('sha256').update(configured).digest('hex').slice(0, 12);
   return {
@@ -132,10 +177,10 @@ function removeAddedSignalListeners(
 // Shutdown ownership
 //
 // connect() strips the embedded wrapper's own SIGINT/SIGTERM handlers, because
-// they stop Redis before our client has disconnected. Removing them without a
+// they stop Valkey before our client has disconnected. Removing them without a
 // replacement is worse: with no listener on those signals Node takes the default
 // action and terminates at once, and a process killed by a signal never runs its
-// 'exit' handlers. The spawned redis-server is then reparented to init and lives
+// 'exit' handlers. The spawned valkey-server is then reparented to init and lives
 // on. Ten such orphans were observed from a single day of local runs, every one
 // of them still holding the same data directory, which also puts their stale
 // snapshots in competition with the live server's.
@@ -201,7 +246,7 @@ export function hasEmbeddedShutdownHandlers(): boolean {
  * The wrapper defaults to 10s, which is enough for an empty database and not
  * enough for a real one: a 52MB snapshot took 18.7s to load here, and the
  * failure surfaced as a connection error suggesting the package was not
- * installed. Redis has to read the whole snapshot before it answers, so the
+ * installed. Valkey has to read the whole snapshot before it answers, so the
  * budget has to follow the file. Measured cost was roughly 360ms per MB; the
  * allowance below is about double that, over a floor that covers a cold start.
  */
@@ -242,7 +287,7 @@ export function resolveStartupTimeout(
 export interface FalkorDBLiteConfig {
   /** Data directory for persistence (default: .codegraph/falkordb) */
   path?: string;
-  /** Redis memory limit (e.g. "256mb") */
+  /** Valkey memory limit (e.g. "256mb") */
   maxMemory?: string;
   /** Startup timeout in ms (default: 10000) */
   timeout?: number;
@@ -270,9 +315,12 @@ export class FalkorDBLiteDriver implements DatabaseDriver {
     const { dataPath, relocatedFrom } = resolveEmbeddedDataPath(rawPath);
     if (relocatedFrom !== undefined && !FalkorDBLiteDriver.warnedAboutRelocation) {
       FalkorDBLiteDriver.warnedAboutRelocation = true;
+      const reason = unquotedPathSpecialChars.test(relocatedFrom)
+        ? 'contains whitespace or quotes that Valkey cannot parse'
+        : 'is too long for a Unix socket on this platform';
       console.warn(
-        `[codegraph] Embedded database moved to ${dataPath} because "${relocatedFrom}" is too ` +
-          'long for a Unix socket on this platform. Set CODEGRAPH_DB_PATH to choose another location.',
+        `[codegraph] Embedded database moved to ${dataPath} because ${JSON.stringify(relocatedFrom)} ${reason}. ` +
+          'Set CODEGRAPH_DB_PATH to choose another location.',
       );
     }
 
@@ -291,20 +339,24 @@ export class FalkorDBLiteDriver implements DatabaseDriver {
       this.db = attachedClient;
     } else {
       // The owner owns shutdown through close(). Keep the embedded wrapper from
-      // installing competing signal handlers that can stop Redis before its
+      // installing competing signal handlers that can stop Valkey before its
       // client disconnects.
       const signalListenersBeforeOpen = captureSignalListeners();
       try {
-        const ownerDb = await FalkorDBLite.open({
-          path: dataPath,
-          timeout: startupTimeout,
-          additionalConfig: {
-            pidfile: join(dataPath, EMBEDDED_REDIS_PID_FILENAME),
-          },
-          ...(binaryPaths ?? {}),
-        });
-        this.db = ownerDb;
-        await ownership.publish(ownerDb.socketPath);
+        const staged = prepareEmbeddedBinaries(binaryPaths, dataPath);
+        try {
+          this.db = await FalkorDBLite.open({
+            path: dataPath,
+            timeout: startupTimeout,
+            additionalConfig: {
+              pidfile: join(dataPath, EMBEDDED_VALKEY_PID_FILENAME),
+            },
+            ...(staged?.paths ?? binaryPaths),
+          });
+        } finally {
+          staged?.cleanup();
+        }
+        await ownership.publish(this.db.socketPath);
       } catch (error) {
         if (this.db) {
           try {

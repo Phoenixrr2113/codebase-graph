@@ -101,8 +101,18 @@ export class FalkorDBDriver implements DatabaseDriver {
       port = config.port ?? parseInt(process.env['FALKORDB_PORT'] ?? '6379', 10);
     }
 
+    // Let startup report the first failure. Once connected, preserve the
+    // client's normal exponential backoff for transient disconnects.
+    let connected = false;
     const connectionOptions: FalkorDBOptions = {
-      socket: { host, port },
+      socket: {
+        host,
+        port,
+        connectTimeout: 2500,
+        reconnectStrategy: (retries) => connected
+          ? Math.min(50 * 2 ** retries, 2000) + Math.floor(Math.random() * 200)
+          : false,
+      },
     };
 
     const username = config.username ?? process.env['FALKORDB_USERNAME'];
@@ -112,6 +122,7 @@ export class FalkorDBDriver implements DatabaseDriver {
     if (password) connectionOptions.password = password;
 
     this.db = await FalkorDB.connect(connectionOptions);
+    connected = true;
     const graphName = config.graphName ?? process.env['FALKORDB_GRAPH'] ?? 'codegraph';
     this.graph = this.db.selectGraph(graphName);
   }

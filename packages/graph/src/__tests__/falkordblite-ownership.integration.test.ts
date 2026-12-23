@@ -40,7 +40,7 @@ function serverPidsOf(parentPid: number): number[] {
   return output
     .split('\n')
     .map((line) => line.trim().split(/\s+/))
-    .filter((parts) => Number(parts[1]) === parentPid && parts.slice(2).join(' ').includes('redis-server'))
+    .filter((parts) => Number(parts[1]) === parentPid && parts.slice(2).join(' ').includes('valkey-server'))
     .map((parts) => Number(parts[0]));
 }
 
@@ -51,6 +51,7 @@ function waitForMessage(
 ): Promise<WorkerMessage> {
   return new Promise((resolvePromise, reject) => {
     let stderr = '';
+    let closed: WorkerMessage | undefined;
     child.stderr?.on('data', (chunk: Buffer) => { stderr += chunk.toString(); });
     const timer = setTimeout(() => {
       reject(new Error(`Timed out waiting for ${expectedType}. stderr: ${stderr}`));
@@ -63,6 +64,12 @@ function waitForMessage(
         return;
       }
       if (message.type === expectedType) {
+        // Cleanup checks exitCode. An acknowledgement alone still leaves a
+        // window for it to send another close to a worker that is exiting.
+        if (message.type === 'closed') {
+          closed = message;
+          return;
+        }
         clearTimeout(timer);
         child.off('message', onMessage);
         resolvePromise(message);
@@ -71,6 +78,10 @@ function waitForMessage(
     child.on('message', onMessage);
     child.once('exit', (code, signal) => {
       clearTimeout(timer);
+      if (closed && code === 0 && signal === null) {
+        resolvePromise(closed);
+        return;
+      }
       reject(new Error(`Worker exited before ${expectedType}: code=${code} signal=${signal}. stderr: ${stderr}`));
     });
   });
@@ -95,7 +106,7 @@ describeIfAvailable('FalkorDBLite data-path ownership', () => {
 
   afterEach(async () => {
     for (const child of children.splice(0)) {
-      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL');
+      if (child.exitCode === null && child.signalCode === null) await closeWorker(child);
     }
     for (const dataPath of dataPaths.splice(0)) {
       await rm(dataPath, { recursive: true, force: true });
@@ -107,6 +118,16 @@ describeIfAvailable('FalkorDBLite data-path ownership', () => {
     dataPaths.push(path);
     return path;
   }
+
+  it('finishes worker shutdown before cleanup can close it again', async () => {
+    const dataPath = await freshDataPath('cg-close-');
+    const worker = spawnWorker(dataPath);
+    children.push(worker);
+    await waitForMessage(worker, 'ready');
+    await closeWorker(worker);
+    expect(worker.exitCode).toBe(0);
+    await closeWorker(worker);
+  });
 
   it('attaches a second process to the owner and exposes the same graph', async () => {
     const dataPath = await freshDataPath('cg-owner-probe-ab-');
@@ -161,7 +182,7 @@ describeIfAvailable('FalkorDBLite data-path ownership', () => {
     expect(claimFiles[0]).toMatch(new RegExp(`^claim-${ready.pid}-`));
     await expect(
       readFile(join(dataPath, '.codegraph-embedded-owner.json'), 'utf8'),
-    ).resolves.toContain('"graphProtocolVersion":"1"');
+    ).resolves.toContain('"graphProtocolVersion":"2"');
   }, 180_000);
 
   it('resolves simultaneous starts to one server owner', async () => {
@@ -180,7 +201,7 @@ describeIfAvailable('FalkorDBLite data-path ownership', () => {
     expect(lease).toMatchObject({
       version: 1,
       dataPath,
-      graphProtocolVersion: '1',
+      graphProtocolVersion: '2',
     });
     expect(typeof lease['ownerPid']).toBe('number');
     expect(typeof lease['ownerStartToken']).toBe('string');
@@ -201,7 +222,7 @@ describeIfAvailable('FalkorDBLite data-path ownership', () => {
     const ready = await waitForMessage(owner, 'ready');
     const leasePath = join(dataPath, '.codegraph-embedded-owner.json');
     const lease = JSON.parse(await readFile(leasePath, 'utf8')) as Record<string, unknown>;
-    lease['graphProtocolVersion'] = 'incompatible';
+    lease['graphProtocolVersion'] = '1';
     await writeFile(leasePath, JSON.stringify(lease), { mode: 0o600 });
     await chmod(leasePath, 0o600);
 

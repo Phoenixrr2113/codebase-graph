@@ -20,35 +20,47 @@
         "contract.md",
         "README.md",
         "apps/web/app/layout.tsx",
-        "apps/web/components/landing/hero-section.tsx"
+        "apps/web/components/landing/hero-section.tsx",
+        "apps/web/components/landing/platform-section.tsx"
       ],
       "relations": [],
       "reviewed": null,
       "verified": {
-        "on": "2026-12-21",
+        "on": "2026-12-23",
         "by": "script",
         "sources": {
-          "contract.md": "d17f941391d2",
-          "README.md": "25d28f7aa7a4",
+          "contract.md": "cb496ca9f9a2",
+          "README.md": "f8716d9b8bc6",
           "apps/web/app/layout.tsx": "048eeaaccfef",
-          "apps/web/components/landing/hero-section.tsx": "c437014d6173"
+          "apps/web/components/landing/hero-section.tsx": "c437014d6173",
+          "apps/web/components/landing/platform-section.tsx": "0f81adbf0a9a"
         },
         "meaning": "b0f3b6aa57ad",
-        "structure": "7c50dd32a1db"
+        "structure": "ebc4869a8835"
       }
     },
     {
       "id": "distribution",
       "term": "Installed package",
       "group": "Project",
-      "meaning": "The distribution assembles the MCP server, dashboard, parsers and local model runtime with published dependency ranges and stable commands.",
+      "meaning": "The package assembles the MCP server, dashboard, parsers and model runtime. Embedded storage uses one Valkey owner per data path and reports incompatible snapshots without migrating them. External setup reports connection failures and can recover on a later request. Each process serializes project indexes by resolved root path.",
       "setBy": [
         "packages/npm-package/package.json",
         "packages/npm-package/lib/package-metadata.mjs",
         "packages/npm-package/build.mjs",
         "packages/mcp-server/package.json",
         "packages/plugin-nlp/package.json",
-        "packages/api/package.json"
+        "packages/api/package.json",
+        "packages/graph/src/client.ts",
+        "packages/graph/src/drivers/falkordb.ts",
+        "packages/core/src/setup-status.ts",
+        "packages/core/src/indexer.ts",
+        "packages/mcp-server/src/tools/configureProjects.ts",
+        "packages/mcp-server/src/tools/reindex.ts",
+        "packages/graph/src/drivers/falkordblite.ts",
+        "packages/graph/src/drivers/embedded-owner-lease.ts",
+        "packages/graph/src/drivers/falkordb-shared.ts",
+        "packages/graph/src/__tests__/falkordblite.test.ts"
       ],
       "relations": [
         {
@@ -58,35 +70,48 @@
       ],
       "reviewed": null,
       "verified": {
-        "on": "2026-12-21",
+        "on": "2026-12-23",
         "by": "script",
         "sources": {
-          "packages/npm-package/package.json": "d7f2a7ba3e37",
-          "packages/npm-package/lib/package-metadata.mjs": "9f363b3406ce",
-          "packages/npm-package/build.mjs": "782126f97b6b",
-          "packages/mcp-server/package.json": "6416efdf3cf7",
+          "packages/npm-package/package.json": "661a0ddadbb8",
+          "packages/npm-package/lib/package-metadata.mjs": "a44e4b7dc478",
+          "packages/npm-package/build.mjs": "0cde7aebc985",
+          "packages/mcp-server/package.json": "dd13df08a75c",
           "packages/plugin-nlp/package.json": "8e500f83bf86",
-          "packages/api/package.json": "51c3d0528497"
+          "packages/api/package.json": "51c3d0528497",
+          "packages/graph/src/client.ts": "266c4c8e0b72",
+          "packages/graph/src/drivers/falkordb.ts": "8cc838d2f8f5",
+          "packages/core/src/setup-status.ts": "aec28127843c",
+          "packages/core/src/indexer.ts": "6d9b87fc47df",
+          "packages/mcp-server/src/tools/configureProjects.ts": "471f70d0e5a1",
+          "packages/mcp-server/src/tools/reindex.ts": "af1fc42ac103",
+          "packages/graph/src/drivers/falkordblite.ts": "98e103689a9f",
+          "packages/graph/src/drivers/embedded-owner-lease.ts": "61e14de8459a",
+          "packages/graph/src/drivers/falkordb-shared.ts": "471633f7abb6",
+          "packages/graph/src/__tests__/falkordblite.test.ts": "c315c045cf58"
         },
-        "meaning": "d4f798468211",
-        "structure": "75ce50cce3e9"
+        "meaning": "031bb2532656",
+        "structure": "626afb763717"
       }
     },
     {
       "id": "dependencies",
       "term": "Workspace dependencies",
       "group": "Project",
-      "meaning": "The lockfile resolves the tools used for Git history, extraction, indexing and the website. The workspace pins patched transitive dependencies.",
+      "meaning": "The graph package pins an exact FalkorDB 6.x client for Node 22. The published manifest uses that pin for FalkorDBLite so its query metadata matches the bundled external driver. The provider selects the platform binaries and the lockfile records their versions. The npm bundle includes Cheerio with domutils 4.1.2 and a patch that restores the isTag export its selectors use.",
       "setBy": [
         "package.json",
         "pnpm-lock.yaml",
+        "patches/domutils@4.1.2.patch",
         "apps/web/package.json",
         "packages/core/package.json",
         "packages/core/src/gitSync.ts",
         "packages/plugin-nlp/src/extractor.ts",
         "packages/codegraph-tools/package.json",
         "packages/cli/package.json",
-        "benchmarks/cgbench-v1/package.json"
+        "benchmarks/cgbench-v1/package.json",
+        "pnpm-workspace.yaml",
+        "packages/graph/package.json"
       ],
       "relations": [
         {
@@ -96,34 +121,41 @@
       ],
       "reviewed": null,
       "verified": {
-        "on": "2026-12-21",
+        "on": "2026-12-23",
         "by": "script",
         "sources": {
-          "package.json": "5aeae1f62ca0",
-          "pnpm-lock.yaml": "16c0f24da419",
+          "package.json": "dad8c7641d20",
+          "pnpm-lock.yaml": "a1636c0e96fb",
+          "patches/domutils@4.1.2.patch": "674680f3a727",
           "apps/web/package.json": "7de597312caf",
           "packages/core/package.json": "aa9198130084",
           "packages/core/src/gitSync.ts": "daf65155d853",
           "packages/plugin-nlp/src/extractor.ts": "27d2c09d54dc",
-          "packages/codegraph-tools/package.json": "11f1a6bc7acd",
+          "packages/codegraph-tools/package.json": "88cbf5df1a5d",
           "packages/cli/package.json": "cfc2f23a1616",
-          "benchmarks/cgbench-v1/package.json": "42a766b09941"
+          "benchmarks/cgbench-v1/package.json": "42a766b09941",
+          "pnpm-workspace.yaml": "a7963edfe289",
+          "packages/graph/package.json": "3ac3a8d25bf7"
         },
-        "meaning": "f7f2a84b44f4",
-        "structure": "2a992674fff1"
+        "meaning": "033ddd5ea5e7",
+        "structure": "bbb4e6873c5c"
       }
     },
     {
       "id": "checks",
       "term": "Release checks",
       "group": "Project",
-      "meaning": "CI checks production dependencies and the npm consumer tree independently, then tests the packed installation on supported runners.",
+      "meaning": "CI checks production dependencies and the npm consumer tree independently, then tests the packed installation on supported runners. Smoke failures show the redacted reply.",
       "setBy": [
         ".github/workflows/ci.yml",
         "scripts/release/audit-consumer-tree.mjs",
         "scripts/release/__tests__/audit-consumer-tree.test.ts",
         "scripts/release/smoke-package.mjs",
-        "packages/npm-package/__tests__/package-metadata.test.ts"
+        "packages/npm-package/__tests__/package-metadata.test.ts",
+        ".github/workflows/release.yml",
+        "scripts/release/installed-package-smoke.mjs",
+        "scripts/release/__tests__/smoke-package.test.ts",
+        "scripts/release/validate-package.mjs"
       ],
       "relations": [
         {
@@ -133,17 +165,21 @@
       ],
       "reviewed": null,
       "verified": {
-        "on": "2026-12-21",
+        "on": "2026-12-23",
         "by": "script",
         "sources": {
-          ".github/workflows/ci.yml": "1708f692e9fe",
+          ".github/workflows/ci.yml": "dcfae1319ef1",
           "scripts/release/audit-consumer-tree.mjs": "665885bbb0bb",
           "scripts/release/__tests__/audit-consumer-tree.test.ts": "2446e1a180a9",
-          "scripts/release/smoke-package.mjs": "f64730e6fccf",
-          "packages/npm-package/__tests__/package-metadata.test.ts": "f1d75914fc67"
+          "scripts/release/smoke-package.mjs": "2750f47d2bc8",
+          "packages/npm-package/__tests__/package-metadata.test.ts": "d9e13e769f79",
+          ".github/workflows/release.yml": "587ddec87550",
+          "scripts/release/installed-package-smoke.mjs": "8575a86b4dc9",
+          "scripts/release/__tests__/smoke-package.test.ts": "9a676663b7cc",
+          "scripts/release/validate-package.mjs": "6d998b88ee46"
         },
-        "meaning": "814210a86675",
-        "structure": "d697ca584bf5"
+        "meaning": "9bc337aaa539",
+        "structure": "82b6a043a973"
       }
     }
   ],

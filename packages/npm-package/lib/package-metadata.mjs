@@ -11,11 +11,6 @@ const dependencySources = [
   ['tree-sitter-php', '@codegraph/plugin-languages', 'dependencies'],
 ];
 
-const embeddedPlatformPackages = [
-  '@falkordblite/darwin-arm64',
-  '@falkordblite/linux-x64',
-];
-
 function requireRecord(value, label) {
   if (typeof value !== 'object' || value === null || Array.isArray(value)) {
     throw new TypeError(`${label} must be an object`);
@@ -81,16 +76,16 @@ export function createPublishedManifest({ packageManifest, dependencyManifests }
     }
     optionalDependencies.set(name, range);
   }
+  // Lite accepts a wide client range, but query replies changed within 6.x.
+  const clientVersion = requireDependencyRange(manifests, 'falkordb', '@codegraph/graph', 'dependencies');
+  if (!/^6\.\d+\.\d+$/.test(clientVersion)) {
+    throw new TypeError('@codegraph/graph must pin an exact falkordb 6.x version');
+  }
+  optionalDependencies.set('falkordb', clientVersion);
   optionalDependencies.set(
     'falkordblite',
     requireDependencyRange(manifests, 'falkordblite', '@codegraph/graph', 'devDependencies'),
   );
-  for (const packageName of embeddedPlatformPackages) {
-    optionalDependencies.set(
-      packageName,
-      requireDependencyRange(manifests, packageName, '@codegraph/graph', 'optionalDependencies'),
-    );
-  }
 
   const name = requireString(source, 'name', 'packageManifest');
   if (name !== '@agntk/codegraph-mcp') {

@@ -77,7 +77,8 @@ const dependencyManifests = Object.fromEntries(
 const publishedManifest = createPublishedManifest({ packageManifest, dependencyManifests });
 const externalPackages = [
   ...Object.keys(publishedManifest.dependencies),
-  ...Object.keys(publishedManifest.optionalDependencies),
+  // Keep the external driver bundled even when npm omits embedded storage.
+  ...Object.keys(publishedManifest.optionalDependencies).filter((name) => name !== 'falkordb'),
 ];
 
 rmSync(outputDirectory, { recursive: true, force: true });
@@ -97,7 +98,7 @@ await build({
   bundle: true,
   splitting: true,
   platform: 'node',
-  target: 'node20',
+  target: 'node22',
   format: 'esm',
   sourcemap: false,
   conditions: ['import', 'node'],
@@ -130,7 +131,7 @@ writeFileSync(
   resolve(outputDirectory, 'README.md'),
   `# CodeGraph MCP Server
 
-Index code into a graph for MCP agents or explore it in the browser dashboard. Node.js 20 or newer is required.
+Index code into a graph for MCP agents or explore it in the browser dashboard. Node.js 22 or newer is required.
 
 ## Agent-first with MCP
 
@@ -171,13 +172,15 @@ Open the URL printed by the process. A fresh database opens on setup. Confirm st
 
 ## Platform and storage
 
+> **Upgrading from 0.1.0?** Graphs saved by 0.1.0 do not open in this version. The embedded database engine changed from Redis to Valkey, and Node.js 22 or newer is now required. Before upgrading, stop all Red Pushpin processes and copy the database folder. Then set \`CODEGRAPH_DB_PATH\` to a new empty folder and run a full reindex. Reindexing rebuilds the code graph. It does not bring back facts, decisions or documents you stored, so add those again. Keep the copy if you may return to 0.1.0.
+
 | Platform | Storage | Prerequisites |
 | --- | --- | --- |
-| Linux x64 | Embedded FalkorDBLite | Node.js 20 or newer |
-| macOS Apple silicon | Embedded FalkorDBLite | Node.js 20 or newer, \`brew install libomp openssl@3\` |
-| macOS Intel | External FalkorDB | Node.js 20 or newer |
-| Windows x64 | External FalkorDB | Node.js 20 or newer |
-| Linux arm64 | External FalkorDB | Node.js 20 or newer |
+| Linux x64 | Embedded FalkorDBLite | Node.js 22 or newer |
+| macOS Apple silicon | Embedded FalkorDBLite | Node.js 22 or newer |
+| macOS Intel | External FalkorDB | Node.js 22 or newer |
+| Windows x64 | External FalkorDB | Node.js 22 or newer |
+| Linux arm64 | External FalkorDB | Node.js 22 or newer |
 
 For external FalkorDB, set \`CODEGRAPH_DRIVER=falkordb\` with \`FALKORDB_URL\`, or with \`FALKORDB_HOST\` and \`FALKORDB_PORT\`.
 

@@ -4,9 +4,9 @@ Private workspace package for Red Pushpin storage drivers, graph operations, rea
 
 ## Driver selection
 
-`createClient()` accepts an explicit `falkordblite` or `falkordb` driver. Without an explicit driver, configured external connection variables select FalkorDB. Otherwise Red Pushpin selects embedded FalkorDBLite on Linux x64 and Apple silicon macOS when its native requirements and package are available, then falls back to external FalkorDB.
+`createClient()` accepts an explicit `falkordblite` or `falkordb` driver. Without an explicit driver, configured external connection variables select FalkorDB. Otherwise Red Pushpin selects embedded FalkorDBLite on Linux x64 and Apple silicon macOS when the package is available, then falls back to external FalkorDB.
 
-Embedded platform packages bundle both `redis-server` and the FalkorDB module binary. Users do not install a separate Redis server for FalkorDBLite. Apple silicon macOS requires Homebrew `libomp` and `openssl@3`; Linux x64 has no additional database runtime prerequisite.
+Embedded platform packages bundle both `valkey-server` and the FalkorDB module binary. Users do not install a separate database server for FalkorDBLite.
 
 External FalkorDB remains available through `FALKORDB_URL` or host and port settings for unsupported embedded platforms and managed services.
 
@@ -15,7 +15,7 @@ External FalkorDB remains available through `FALKORDB_URL` or host and port sett
 - One process acquires the data-path lease and owns the embedded server.
 - Later processes using the same data path attach through the published Unix socket.
 - Closing an attached process does not release the owner's lease or stop the server.
-- If a configured Unix data path is too long for the socket limit, it relocates deterministically to `~/.codegraph/graphs/<12-hex-digest>`.
+- If the resolved Unix data path exceeds the socket limit or contains whitespace or single or double quotes, the driver uses `~/.codegraph/graphs/<12-hex-digest>`.
 - The owner closes the embedded database, persists its final snapshot, and releases the lease.
 
 ## Main interfaces

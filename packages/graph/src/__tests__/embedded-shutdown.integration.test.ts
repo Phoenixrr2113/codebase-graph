@@ -2,9 +2,9 @@
  * The embedded server must not outlive the process that spawned it.
  *
  * This is the case that leaked in practice. connect() removes the wrapper's
- * SIGINT/SIGTERM handlers so they cannot stop Redis before our client has
+ * SIGINT/SIGTERM handlers so they cannot stop Valkey before our client has
  * disconnected, and a process killed by a signal never runs its 'exit'
- * handlers. Without a replacement handler the spawned redis-server was
+ * handlers. Without a replacement handler the spawned valkey-server was
  * reparented to init and kept running against the same data directory as every
  * later run, so their snapshots competed with each other.
  */
@@ -38,7 +38,7 @@ function serverPidsOf(parentPid: number): number[] {
       (parts) =>
         parts.length >= 3 &&
         Number(parts[1]) === parentPid &&
-        parts.slice(2).join(' ').includes('redis-server'),
+        parts.slice(2).join(' ').includes('valkey-server'),
     )
     .map((parts) => Number(parts[0]));
 }
@@ -68,7 +68,7 @@ describeIfAvailable('embedded server shutdown', () => {
     for (const task of cleanup.splice(0)) await task();
   });
 
-  it('stops the embedded server when the owning process is terminated', async () => {
+  it.each(['SIGTERM', 'SIGINT'] as const)('stops the embedded server on %s', async (signal) => {
     const dataDir = await mkdtemp(join(tmpdir(), 'cg-shutdown-'));
     const script = join(dataDir, 'holder.mts');
 
@@ -120,7 +120,7 @@ describeIfAvailable('embedded server shutdown', () => {
     serverPids = serverPidsOf(child.pid!);
     expect(serverPids.length, 'no embedded server was spawned to begin with').toBeGreaterThan(0);
 
-    child.kill('SIGTERM');
+    child.kill(signal);
     await new Promise<void>((r) => child.on('exit', () => r()));
 
     const reaped = await waitFor(() => serverPids.every((pid) => !isAlive(pid)), 30_000);

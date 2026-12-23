@@ -486,6 +486,8 @@ export async function buildBarrelResolutionIndexes(
 // Index a full project
 // ============================================================================
 
+const projectIndexes = new Map<string, Promise<IndexResult>>();
+
 /**
  * Index a project directory into the graph.
  * Creates/updates the Project node, parses all source files,
@@ -501,6 +503,21 @@ export async function indexProject(
   rootPath: string,
   options: IndexProjectOptions = {},
 ): Promise<IndexResult> {
+  // Configure starts an incremental index in the background. A full reindex
+  // must wait for its writes, then run with its own options and result.
+  const key = resolve(rootPath);
+  const previous = projectIndexes.get(key);
+  const start = (): Promise<IndexResult> => runProjectIndex(rootPath, options);
+  const current = previous ? previous.then(start, start) : Promise.resolve().then(start);
+  projectIndexes.set(key, current);
+  try {
+    return await current;
+  } finally {
+    if (projectIndexes.get(key) === current) projectIndexes.delete(key);
+  }
+}
+
+async function runProjectIndex(rootPath: string, options: IndexProjectOptions): Promise<IndexResult> {
   const startTime = Date.now();
   const historyValidationError = validateHistoryWindowOptions(options);
   if (historyValidationError) {

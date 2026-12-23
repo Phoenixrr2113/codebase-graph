@@ -35,12 +35,10 @@ process.on('message', (value: unknown) => {
 
     if (command.type === 'close') {
       await client.close();
-      process.send?.({ type: 'closed' });
-      process.exit(0);
+      process.send!({ type: 'closed' }, (error: Error | null) => process.exit(error ? 1 : 0));
     }
   })().catch((error: unknown) => {
     const message = error instanceof Error ? error.message : String(error);
-    process.send?.({ type: 'error', message });
-    process.exit(1);
+    process.send!({ type: 'error', message }, () => process.exit(1));
   });
 });

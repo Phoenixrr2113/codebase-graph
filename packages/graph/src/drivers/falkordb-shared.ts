@@ -96,7 +96,7 @@ export async function executeQuery<T>(
   const result = await graph.query<T>(cypher, opts as unknown as FalkorQueryOptions);
   return {
     data: result.data ?? [],
-    metadata: result.metadata ?? [],
+    metadata: result.metadata,
   };
 }
 
@@ -116,7 +116,7 @@ export async function executeRoQuery<T>(
   const result = await graph.roQuery<T>(cypher, opts as unknown as FalkorQueryOptions);
   return {
     data: result.data ?? [],
-    metadata: result.metadata ?? [],
+    metadata: result.metadata,
   };
 }
 

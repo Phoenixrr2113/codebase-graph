@@ -18,11 +18,11 @@ import { createConnection } from 'node:net';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 
 export const EMBEDDED_LEASE_VERSION = 1 as const;
-export const EMBEDDED_GRAPH_PROTOCOL_VERSION = '1';
+export const EMBEDDED_GRAPH_PROTOCOL_VERSION = '2';
 
 const claimDirectoryName = '.codegraph-embedded-owner.lock';
 const leaseFilename = '.codegraph-embedded-owner.json';
-export const EMBEDDED_REDIS_PID_FILENAME = '.codegraph-embedded-redis.pid';
+export const EMBEDDED_VALKEY_PID_FILENAME = '.codegraph-embedded-valkey.pid';
 const attachPollMs = 50;
 
 interface EmbeddedOwnerClaim {
@@ -284,9 +284,9 @@ async function removeStaleClaims(claimDirectory: string, dataPath: string): Prom
     .map(({ path }) => unlink(path).catch(() => undefined)));
 }
 
-async function readEmbeddedRedisPid(dataPath: string): Promise<number | null> {
+async function readEmbeddedValkeyPid(dataPath: string): Promise<number | null> {
   try {
-    const pid = Number.parseInt(await readFile(join(dataPath, EMBEDDED_REDIS_PID_FILENAME), 'utf8'), 10);
+    const pid = Number.parseInt(await readFile(join(dataPath, EMBEDDED_VALKEY_PID_FILENAME), 'utf8'), 10);
     return Number.isSafeInteger(pid) && pid > 0 ? pid : null;
   } catch {
     return null;
@@ -327,9 +327,9 @@ async function stopOrphanedServer(
   if (isOwnerLease(value, dataPath) && !isSocketPathAllowed(value.socketPath, dataPath)) {
     throw ownershipError(value.ownerPid, dataPath, 'its stale lease contains an unsafe socket path');
   }
-  const redisPid = await readEmbeddedRedisPid(dataPath);
-  if (redisPid === null || !isPidAlive(redisPid)) {
-    await unlink(join(dataPath, EMBEDDED_REDIS_PID_FILENAME)).catch(() => undefined);
+  const valkeyPid = await readEmbeddedValkeyPid(dataPath);
+  if (valkeyPid === null || !isPidAlive(valkeyPid)) {
+    await unlink(join(dataPath, EMBEDDED_VALKEY_PID_FILENAME)).catch(() => undefined);
     return;
   }
 
@@ -349,12 +349,12 @@ async function stopOrphanedServer(
 
   await Promise.all(connectableSockets.map(shutdownAndSave));
   const shutdownDeadline = Date.now() + 10_000;
-  while (Date.now() < shutdownDeadline && isPidAlive(redisPid)) await delay(attachPollMs);
-  if (isPidAlive(redisPid)) {
-    const ownerPid = isOwnerLease(value, dataPath) ? value.ownerPid : redisPid;
+  while (Date.now() < shutdownDeadline && isPidAlive(valkeyPid)) await delay(attachPollMs);
+  if (isPidAlive(valkeyPid)) {
+    const ownerPid = isOwnerLease(value, dataPath) ? value.ownerPid : valkeyPid;
     throw ownershipError(ownerPid, dataPath, 'its orphaned server could not be stopped safely');
   }
-  await unlink(join(dataPath, EMBEDDED_REDIS_PID_FILENAME)).catch(() => undefined);
+  await unlink(join(dataPath, EMBEDDED_VALKEY_PID_FILENAME)).catch(() => undefined);
 }
 
 function ownershipError(ownerPid: number, dataPath: string, reason: string): Error {

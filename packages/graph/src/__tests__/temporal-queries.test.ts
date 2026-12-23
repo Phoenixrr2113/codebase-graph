@@ -39,7 +39,6 @@ describeIfAvailable('Temporal Queries (FalkorDBLite)', () => {
       driver: 'falkordblite',
       databasePath: dataDir,
       graphName: `test_temporal_${Date.now()}`,
-      redisServerPath: '/opt/homebrew/bin/redis-server',
     });
 
     // Pass embeddingDim so vector indexes are created regardless of env vars.

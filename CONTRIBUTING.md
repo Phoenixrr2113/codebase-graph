@@ -5,7 +5,7 @@ Thanks for helping improve Red Pushpin. Bug reports, focused feature proposals, 
 ## Development setup
 
 Red Pushpin requires Node.js 22 and the pnpm version declared in the root `package.json` `packageManager` field. Corepack can install that exact pnpm release.
-Docker supplies the external FalkorDB integration service. FalkorDBLite's supported platform binaries are installed with the workspace dependencies. Apple silicon also requires Homebrew `libomp` and `openssl@3` for the embedded integration suite.
+Docker supplies the external FalkorDB integration service. FalkorDBLite's supported platform binaries are installed with the workspace dependencies.
 
 ```bash
 corepack enable

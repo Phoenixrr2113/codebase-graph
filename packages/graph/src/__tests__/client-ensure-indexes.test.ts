@@ -95,7 +95,7 @@ class StubDriver implements DatabaseDriver {
 import { createClient } from '../client';
 import { FalkorDBLiteDriver } from '../drivers/falkordblite';
 
-// Patch FalkorDBLiteDriver prototype so no real redis process is spawned.
+// Patch FalkorDBLiteDriver prototype so no real Valkey process is spawned.
 // Safe because each test in this file uses its own patched instance.
 function installStubOnLiteDriver(): void {
   (FalkorDBLiteDriver.prototype as unknown as Record<string, unknown>)['connect'] =

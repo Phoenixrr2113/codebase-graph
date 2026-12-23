@@ -1,5 +1,5 @@
-import { resolve } from 'node:path';
 import {
+  getConfiguredEmbeddedDataPath,
   supportsEmbeddedPlatform,
   EMBEDDING_MIGRATION_REMEDY,
   type EmbeddingIndexProfile,
@@ -157,24 +157,31 @@ export async function getSetupStatus(
     const runtime = getGraphClientRuntimeState();
     if (runtime.state === 'ready') {
       client = runtime.client;
-    } else if (runtime.state === 'blocked') {
-      ownerState = 'blocked';
-      storageError = runtime.error;
-    } else if (runtime.state === 'idle') {
+    } else if (runtime.state === 'idle' || requestedDriver(embeddedSupported) === 'falkordb') {
+      // Join an external startup already in progress. A later status read
+      // can start a new attempt after the service becomes available.
       try {
         client = await getGraphClient();
       } catch (error) {
         ownerState = 'blocked';
         storageError = error instanceof Error ? error.message : String(error);
       }
+    } else if (runtime.state === 'blocked') {
+      ownerState = 'blocked';
+      storageError = runtime.error;
     }
   }
 
   const driver = client?.storage.driver ?? requestedDriver(embeddedSupported);
-  const dataPath = client?.storage.dataPath
-    ?? (driver === 'falkordblite'
-      ? resolve(process.env['CODEGRAPH_DB_PATH'] ?? '.codegraph/falkordb')
-      : null);
+  let dataPath = client?.storage.dataPath ?? null;
+  if (!client && driver === 'falkordblite') {
+    try {
+      dataPath = await getConfiguredEmbeddedDataPath();
+    } catch (error) {
+      ownerState = 'blocked';
+      storageError ??= error instanceof Error ? error.message : String(error);
+    }
+  }
   if (client) ownerState = client.storage.ownerState;
 
   let projectCount = 0;
