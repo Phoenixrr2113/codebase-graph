@@ -130,11 +130,11 @@ afterEach(() => {
 });
 
 describe('indexSingleFile: reindexing a changed file must not destroy the File node', () => {
-  it('calls removeFileContents (not removeFileAndCleanup) before re-upserting', async () => {
+  it('requests replacement on upsert without deleting the File node', async () => {
     const result = await indexSingleFile(filePath, projectDir, fakeClient, false);
 
     expect(result.success).toBe(true);
-    expect(opsMocks.removeFileContents).toHaveBeenCalledWith(filePath);
+    expect(opsMocks.batchUpsert).toHaveBeenCalledWith(expect.objectContaining({file:expect.objectContaining({path:filePath})}),true);
     expect(opsMocks.sweepStaleFileSymbols).toHaveBeenCalledWith(filePath, []);
     expect(opsMocks.recomputeGraphDegrees).toHaveBeenCalledOnce();
     expect(opsMocks.removeFileAndCleanup).not.toHaveBeenCalled();

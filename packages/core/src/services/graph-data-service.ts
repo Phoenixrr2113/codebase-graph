@@ -3,6 +3,7 @@
  * @module services/graph-data-service
  */
 
+import { stageLinks } from '../indexer';
 import { getGraphClient } from '../graphClient';
 import { createQueries, createOperations, buildFileTree as buildFileTreeFromGraph, getIndexSummary as getIndexSummaryFromGraph } from '@codegraph/graph';
 import type {
@@ -162,6 +163,10 @@ export async function clearGraphImpl(): Promise<void> {
 export async function removeFileAndCleanupImpl(filePath: string): Promise<void> {
   const client = await getGraphClient();
   const ops = createOperations(client);
+  const owners = await client.roQuery<{id:string}>(
+    'MATCH (p:Project)-[:HAS_FILE]->(:File {filePath:$filePath}) RETURN p.id AS id', {params:{filePath}},
+  );
+  for (const {id} of owners.data) await stageLinks(client,id,filePath);
   await ops.removeFileAndCleanup(filePath);
 }
 

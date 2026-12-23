@@ -156,13 +156,13 @@ it('recovers file and symbol links after interruption, reports unresolved target
   const write = db.query.bind(db);
   const stop = vi.spyOn(db, 'query').mockImplementation(async (query, options) => {
     const result = await write(query, options);
-    if (query.includes('DETACH DELETE owned')) throw new Error('interrupted after clear');
+    if (query.includes('saved:ABOUT')) throw new Error('interrupted after staging');
     return result;
   });
   const failed = await indexProject(root, { client: db, force: true, embeddings: false, concurrency: 1 });
   stop.mockRestore();
   expect(failed.success).toBe(false);
-  expect(await functions()).toEqual([]);
+  expect(await functions()).toMatchObject([{name:'prepare'}]);
   resetKnowledgeOps();
   await closeGraphClient();
   db = await getGraphClient();
@@ -290,10 +290,36 @@ it('aborts a full rebuild before clearing unreadable files',async()=>{
 it('finds seven cross-file Rust method callers and excludes unrelated free functions',async()=>{
   const root=await project('rust-calls');
   await writeFile(root+'/arg.rs','pub struct Arg; impl Arg { pub fn get_possible_values(&self) {} }');
-  await writeFile(root+'/other.rs','pub fn get_possible_values() {}');
+  await writeFile(root+'/other.rs','pub fn get_possible_values() {} pub struct Other; impl Other { pub fn get_possible_values(&self) {} }');
   await writeFile(root+'/main.rs','mod arg; use arg::Arg;\n'+Array.from({length:7},(_,i)=>
     'fn caller'+i+'(a:&Arg){ a.get_possible_values(); }').join('\n'));
   await refresh(root,true);
   const calls=await db.roQuery<{name:string; path:string}>("MATCH (f:Function)-[:CALLS]->(g:Function {name:'get_possible_values'}) RETURN f.name AS name,g.filePath AS path ORDER BY name");
   expect(calls.data).toEqual(Array.from({length:7},(_,i)=>({name:'caller'+i,path:root+'/arg.rs'})));
+});
+
+it('refuses a failed file replacement without losing the old declaration or its link',async()=>{
+  const root=await project('failed-write');
+  await refresh(root);
+  await db.query("MATCH (f:Function) CREATE (:Entity {text:'Plan'})-[:ABOUT]->(f)");
+  await writeFile(root+'/item.ts','export function replacement(){}');
+  const write=db.query.bind(db);
+  const stop=vi.spyOn(db,'query').mockImplementation(async (query,options)=>{
+    if (/(CREATE|MERGE)\s*\(\w+:File\b/i.test(query)) throw new Error('failed file write');
+    return write(query,options);
+  });
+  try {
+    const result=await indexProject(root,{client:db,force:true,embeddings:false,gitSync:false});
+    expect.soft(result.success).toBe(false);
+    expect((await db.roQuery('MATCH (:Entity)-[:ABOUT]->(f:Function) RETURN f.name AS name')).data)
+      .toEqual([{name:'prepare'}]);
+  } finally {stop.mockRestore();}
+});
+
+it('does not infer a method from a unique name or reuse a shadowed parameter',async()=>{
+  const root=await project('rust-shadow');
+  await writeFile(root+'/a.rs','struct A; impl A { fn len(&self){} }');
+  await writeFile(root+'/b.rs','fn shadow(x:&A){let x=vec![1];x.len();} fn external(){let v=vec![1];v.len();}');
+  await refresh(root,true);
+  expect((await db.roQuery("MATCH (f:Function)-[:CALLS]->(:Function {name:'len'}) RETURN f.name")).data).toEqual([]);
 });

@@ -241,7 +241,7 @@ export async function syncGitHistory(
         historyTruncated: false,
         historyComplete: false,
         durationMs: Date.now() - startTime,
-        errors: [`${repoPath} is not a git repository`],
+        errors: [],
       };
     }
 

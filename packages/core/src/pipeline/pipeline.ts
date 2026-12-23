@@ -392,7 +392,7 @@ export function buildProjectSymbolCatalog(
 function resolveLookup(catalog: ProjectSymbolCatalog, lookup: SymbolLookup): CatalogSymbol[] {
   if (lookup.rustReceiver !== undefined) {
     const candidates = (catalog.rustMethods.get(lookup.name) ?? []).filter(s =>
-      !lookup.rustReceiver || s.scopeKey === 'Impl:' + lookup.rustReceiver);
+      lookup.rustReceiver && s.scopeKey === 'Impl:' + lookup.rustReceiver);
     return candidates.length === 1 ? candidates : [];
   }
   let matches = lookup.exportedOnly

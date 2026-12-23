@@ -1386,10 +1386,10 @@ export interface GraphOperations {
   /** Recompute persisted global degree and File symbolCount after structural writes. */
   recomputeGraphDegrees(): Promise<void>;
 
-  batchUpsert(entities: ParsedFileEntities): Promise<void>;
+  batchUpsert(entities: ParsedFileEntities, replace?: boolean): Promise<void>;
 
   /** Batch upsert multiple files' entities using UNWIND (much fewer Cypher round trips) */
-  batchUpsertBulk(entitiesList: ParsedFileEntities[]): Promise<void>;
+  batchUpsertBulk(entitiesList: ParsedFileEntities[], replace?: boolean): Promise<void>;
 
   /** Batch CREATE (no MERGE) — use after clearAll() for full reindex. Much faster than MERGE. */
   batchCreateBulk(entitiesList: ParsedFileEntities[]): Promise<void>;
@@ -1831,9 +1831,10 @@ class GraphOperationsImpl implements GraphOperations {
   }
 
   @trace()
-  async batchUpsert(entities: ParsedFileEntities): Promise<void> {
+  async batchUpsert(entities: ParsedFileEntities, replace = false): Promise<void> {
     // Upsert file first (parent node for CONTAINS edges)
     await this.upsertFile(entities.file);
+    if (replace) await this.removeFileContents(entities.file.path);
 
     // Upsert all entity types in parallel as they all connect to the file
     await Promise.all([
@@ -1976,7 +1977,7 @@ class GraphOperationsImpl implements GraphOperations {
   // ---- UNWIND Bulk Operations (PERF.2) ----
 
   @trace()
-  async batchUpsertBulk(entitiesList: ParsedFileEntities[]): Promise<void> {
+  async batchUpsertBulk(entitiesList: ParsedFileEntities[], replace = false): Promise<void> {
     if (entitiesList.length === 0) return;
 
     // Collect all entities by type across all files
@@ -2000,6 +2001,7 @@ class GraphOperationsImpl implements GraphOperations {
 
     // Upsert files first (parent nodes for CONTAINS edges)
     if (files.length > 0) await chunkedQuery(CYPHER.BATCH_UPSERT_FILES, files);
+    if (replace) await Promise.all(entitiesList.map(e => this.removeFileContents(e.file.path)));
 
     // Upsert all entity types sequentially with sub-chunking
     if (functions.length > 0) await chunkedQuery(CYPHER.BATCH_UPSERT_FUNCTIONS, functions);
