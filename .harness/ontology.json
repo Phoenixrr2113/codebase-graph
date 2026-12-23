@@ -29,7 +29,7 @@
         "on": "2026-12-23",
         "by": "script",
         "sources": {
-          "contract.md": "e0d9a2ef0181",
+          "contract.md": "358ef4374e11",
           "README.md": "f8716d9b8bc6",
           "apps/web/app/layout.tsx": "048eeaaccfef",
           "apps/web/components/landing/hero-section.tsx": "c437014d6173",
@@ -86,10 +86,11 @@
       "id": "dependencies",
       "term": "Workspace dependencies",
       "group": "Project",
-      "meaning": "The workspace catalog keeps the Node 22 FalkorDB client in the 6.x range required by FalkorDBLite. The provider selects the platform binaries and the lockfile records their versions.",
+      "meaning": "The workspace catalog keeps the Node 22 FalkorDB client in the 6.x range required by FalkorDBLite. The provider selects the platform binaries and the lockfile records their versions. The npm bundle includes Cheerio with domutils 4.1.2 and a patch that restores the isTag export its selectors use.",
       "setBy": [
         "package.json",
         "pnpm-lock.yaml",
+        "patches/domutils@4.1.2.patch",
         "apps/web/package.json",
         "packages/core/package.json",
         "packages/core/src/gitSync.ts",
@@ -111,8 +112,9 @@
         "on": "2026-12-23",
         "by": "script",
         "sources": {
-          "package.json": "17438ca0c9f3",
-          "pnpm-lock.yaml": "5f1f32fb4663",
+          "package.json": "dad8c7641d20",
+          "pnpm-lock.yaml": "82b222e1cb67",
+          "patches/domutils@4.1.2.patch": "674680f3a727",
           "apps/web/package.json": "7de597312caf",
           "packages/core/package.json": "aa9198130084",
           "packages/core/src/gitSync.ts": "daf65155d853",
@@ -123,8 +125,8 @@
           "pnpm-workspace.yaml": "38e47f93ed90",
           "packages/graph/package.json": "67c1cd104c01"
         },
-        "meaning": "43d8c0d63ab7",
-        "structure": "5b99615e8b2a"
+        "meaning": "1889ef83a0f1",
+        "structure": "0473269c3f05"
       }
     },
     {

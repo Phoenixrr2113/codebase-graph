@@ -10,4 +10,6 @@ Node.js 22 or newer runs the FalkorDB client. FalkorDBLite supplies Valkey and t
 
 Changes go through review and the checks in [CI](.github/workflows/ci.yml). Keep dependency upgrades compatible with the [published manifest](packages/npm-package/lib/package-metadata.mjs). Check both the workspace and a fresh npm consumer because workspace overrides do not reach installed packages. Exercise the packed server and dashboard before merging distribution changes.
 
+The npm bundle includes Cheerio. Keep the [domutils compatibility patch](patches/domutils@4.1.2.patch) while cheerio-select and css-select rely on its `isTag` export. Check HTML extraction from the packed bundle when changing this dependency.
+
 CI runs on pushes and pull requests as configured in the workflows. This repository has no unattended business jobs. A product change does not authorize publication of a package, a change to user data or an external service commitment. The maintainer decides releases and changes to compatibility guarantees.
