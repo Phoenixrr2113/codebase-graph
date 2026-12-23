@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { createHash } from 'node:crypto';
 import { isAbsolute, join, resolve } from 'node:path';
 import {
   resolveEmbeddedDataPath,
@@ -27,10 +28,31 @@ describe('resolveEmbeddedDataPath', () => {
     expect(relocatedFrom).toBeUndefined();
   });
 
+  it.each([' ', '\t', "'", '"'])('relocates a short path containing %j', (character) => {
+    const path = `/tmp/my${character}shop/db`;
+    const digest = createHash('sha256').update(path).digest('hex').slice(0, 12);
+    for (const platform of ['darwin', 'linux'] as const) {
+      expect(resolveEmbeddedDataPath(path, { platform, home })).toEqual({
+        dataPath: join(home, '.codegraph', 'graphs', digest),
+        relocatedFrom: path,
+      });
+    }
+  });
+
+  it.each(['/tmp/my home', "/tmp/home's", '/tmp/"home"'])(
+    'only rejects an unsafe home %j when relocation is needed',
+    (unsafeHome) => {
+      const options = { platform: 'darwin', home: unsafeHome } as const;
+      expect(resolveEmbeddedDataPath('/tmp/db', options)).toEqual({ dataPath: '/tmp/db' });
+      for (const path of ['/tmp/my shop', '/tmp/'.padEnd(120, 'a')]) {
+        expect(() => resolveEmbeddedDataPath(path, options))
+          .toThrow(/Set CODEGRAPH_DB_PATH .*without spaces or quotes/);
+      }
+    },
+  );
+
   it('relocates a path that cannot fit a socket name', () => {
-    // Reproduces the real failure: a deep checkout produced a 111-byte socket path.
-    const deep =
-      '/Users/randywilson/Developer/Personal/codebase-graph/packages/api/.codegraph/falkordb';
+    const deep = '/tmp/projects/'.padEnd(85, 'a');
     const { dataPath, relocatedFrom } = resolveEmbeddedDataPath(deep, {
       platform: 'darwin',
       home,
@@ -66,8 +88,9 @@ describe('resolveEmbeddedDataPath', () => {
   });
 
   it('never relocates on Windows, where named pipes are used', () => {
-    const deep = '/very/'.padEnd(200, 'a');
-    expect(resolveEmbeddedDataPath(deep, { platform: 'win32', home }).relocatedFrom).toBeUndefined();
+    const deep = "/my shop's/".padEnd(200, 'a');
+    expect(resolveEmbeddedDataPath(deep, { platform: 'win32', home: '/my home' }))
+      .toEqual({ dataPath: resolve(deep) });
   });
 
   it('resolves a relative path before measuring it', () => {

@@ -95,7 +95,7 @@ The dashboard and MCP server are separate entry points. They can run at the same
 
 An explicit `CODEGRAPH_DRIVER` always wins. Without it, a configured `FALKORDB_URL` or `FALKORDB_HOST` selects external FalkorDB. Otherwise Red Pushpin selects embedded FalkorDBLite on Linux x64, or on Apple silicon macOS when its native libraries are present, and falls back to external FalkorDB if the embedded package cannot load. All other platforms default to external FalkorDB.
 
-`CODEGRAPH_DATA_DIR` defaults to `~/.codegraph`; the MCP project configuration is stored at `~/.codegraph/mcp-context.json`. Embedded database storage separately defaults to `<current working directory>/.codegraph/falkordb`. If that database path is too long for a Unix socket, Red Pushpin relocates it to `~/.codegraph/graphs/<12-hex-digest>`. Set `CODEGRAPH_DATA_DIR` to a writable directory for MCP configuration, and set `CODEGRAPH_DB_PATH` to a writable directory for embedded database files.
+`CODEGRAPH_DATA_DIR` defaults to `~/.codegraph`; the MCP project configuration is stored at `~/.codegraph/mcp-context.json`. Embedded database storage separately defaults to `<current working directory>/.codegraph/falkordb`. If the resolved path is too long for a Unix socket or contains whitespace or single or double quotes, Red Pushpin uses `~/.codegraph/graphs/<12-hex-digest>` instead. If the home path also contains whitespace or quotes, set `CODEGRAPH_DB_PATH` to a short absolute path without those characters. Set `CODEGRAPH_DATA_DIR` to a writable directory for MCP configuration, and set `CODEGRAPH_DB_PATH` to a writable directory for embedded database files.
 
 For external FalkorDB, set either a URL:
 

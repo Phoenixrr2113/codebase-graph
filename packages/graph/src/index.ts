@@ -6,6 +6,7 @@
 // Client exports
 export {
   createClient,
+  getConfiguredEmbeddedDataPath,
   supportsEmbeddedPlatform,
   type GraphClient,
   type FalkorConfig,

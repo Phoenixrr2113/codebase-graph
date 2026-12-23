@@ -361,6 +361,12 @@ async function loadConfigFile(): Promise<Partial<GraphConfig>> {
   return {};
 }
 
+/** Report the same location as createClient while the embedded driver is starting or blocked. */
+export async function getConfiguredEmbeddedDataPath(): Promise<string> {
+  const path = process.env['CODEGRAPH_DB_PATH'] ?? (await loadConfigFile()).databasePath;
+  return resolveEmbeddedDataPath(path ?? '.codegraph/falkordb').dataPath;
+}
+
 /**
  * Detect the best default driver. Prefers FalkorDBLite (embedded, no Docker)
  * when the package is installed; falls back to FalkorDB (remote) otherwise.

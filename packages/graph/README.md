@@ -15,7 +15,7 @@ External FalkorDB remains available through `FALKORDB_URL` or host and port sett
 - One process acquires the data-path lease and owns the embedded server.
 - Later processes using the same data path attach through the published Unix socket.
 - Closing an attached process does not release the owner's lease or stop the server.
-- If a configured Unix data path is too long for the socket limit, it relocates deterministically to `~/.codegraph/graphs/<12-hex-digest>`.
+- If the resolved Unix data path exceeds the socket limit or contains whitespace or single or double quotes, the driver uses `~/.codegraph/graphs/<12-hex-digest>`.
 - The owner closes the embedded database, persists its final snapshot, and releases the lease.
 
 ## Main interfaces

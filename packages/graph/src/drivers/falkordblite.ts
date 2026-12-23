@@ -123,16 +123,10 @@ export function unixSocketPathLimit(platform: NodeJS.Platform = process.platform
   return platform === 'darwin' ? 104 : 108;
 }
 
-/**
- * Pick the embedded database directory.
- *
- * falkordblite always derives its Unix socket from the data directory and does
- * not let a caller override the socket path, so a deep checkout produces a
- * socket path over the platform limit and every connection fails. When the
- * configured directory cannot fit a socket name, fall back to a short,
- * deterministic directory under the user's home so the same project always maps
- * to the same database.
- */
+// falkordblite writes unixsocket, dir and pidfile unquoted in redis.conf.
+const unquotedPathSpecialChars = /[\s'"]/;
+
+/** Use a stable directory under home if Redis cannot parse or bind the socket path. */
 export function resolveEmbeddedDataPath(
   rawPath: string,
   options: {
@@ -141,14 +135,23 @@ export function resolveEmbeddedDataPath(
   } = {},
 ): { dataPath: string; relocatedFrom?: string } {
   const platform = options.platform ?? process.platform;
-  const home = options.home ?? homedir();
   const configured = resolve(rawPath);
 
   // Windows uses named pipes, so the Unix path limit does not apply.
   if (platform === 'win32') return { dataPath: configured };
 
   const budget = unixSocketPathLimit(platform) - socketFilenameBytes - socketTerminatorBytes;
-  if (Buffer.byteLength(configured) <= budget) return { dataPath: configured };
+  if (Buffer.byteLength(configured) <= budget && !unquotedPathSpecialChars.test(configured)) {
+    return { dataPath: configured };
+  }
+
+  const home = options.home ?? homedir();
+  if (unquotedPathSpecialChars.test(home)) {
+    throw new Error(
+      'Embedded database path cannot be relocated because the home folder contains whitespace or quotes. ' +
+      'Set CODEGRAPH_DB_PATH to a short folder without spaces or quotes.',
+    );
+  }
 
   const digest = createHash('sha256').update(configured).digest('hex').slice(0, 12);
   return {
@@ -323,9 +326,12 @@ export class FalkorDBLiteDriver implements DatabaseDriver {
     const { dataPath, relocatedFrom } = resolveEmbeddedDataPath(rawPath);
     if (relocatedFrom !== undefined && !FalkorDBLiteDriver.warnedAboutRelocation) {
       FalkorDBLiteDriver.warnedAboutRelocation = true;
+      const reason = unquotedPathSpecialChars.test(relocatedFrom)
+        ? 'contains whitespace or quotes that Redis cannot parse'
+        : 'is too long for a Unix socket on this platform';
       console.warn(
-        `[codegraph] Embedded database moved to ${dataPath} because "${relocatedFrom}" is too ` +
-          'long for a Unix socket on this platform. Set CODEGRAPH_DB_PATH to choose another location.',
+        `[codegraph] Embedded database moved to ${dataPath} because ${JSON.stringify(relocatedFrom)} ${reason}. ` +
+          'Set CODEGRAPH_DB_PATH to choose another location.',
       );
     }
 

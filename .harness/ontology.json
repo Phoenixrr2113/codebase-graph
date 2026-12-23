@@ -25,11 +25,11 @@
       "relations": [],
       "reviewed": null,
       "verified": {
-        "on": "2026-12-21",
+        "on": "2026-12-23",
         "by": "script",
         "sources": {
           "contract.md": "d17f941391d2",
-          "README.md": "25d28f7aa7a4",
+          "README.md": "b3b02cb9a17a",
           "apps/web/app/layout.tsx": "048eeaaccfef",
           "apps/web/components/landing/hero-section.tsx": "c437014d6173"
         },
